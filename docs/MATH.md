@@ -141,7 +141,7 @@ $$y_f(\varphi) = g_f\,\bigl(\sin\varphi + a\,(\sqrt{1.5}\,\text{saw}(\varphi) - 
 
 Each frame's gain $g_f$ scales it to the sine's RMS. The two ends aren't independent (they share a fundamental), so a blend is a little quieter than either: about 0.5 dB midway without $g_f$.
 
-The other wavetables are also scaled frame by frame like this. With $a$ from 0 at the first frame to 1 at the last, and $x$ the phase measured from $-\pi$ to $\pi$:
+The other built-in wavetables are also scaled frame by frame like this. With $a$ from 0 at the first frame to 1 at the last, and $x$ the phase measured from $-\pi$ to $\pi$:
 
 | Wavetable | Frames | One frame, before scaling |
 |---|---|---|
@@ -154,6 +154,8 @@ The other wavetables are also scaled frame by frame like this. With $a$ from 0 a
 | Harmonics | 32 | $\sqrt{1-t}\,\sin k\varphi + \sqrt{t}\,\sin (k+1)\varphi$, with $k + t = 1 + 7a$ |
 
 Each is odd in $\varphi$, so it's a sum of sines alone: zero at $\varphi = 0$, with no DC offset.
+
+Imported frames can start away from zero. If the first sample of any frame at any level has a magnitude of $10^{-4}$ or more, each note on that table fades in over 5 ms. The blend can also change loudness even when two frames have the same RMS. A sine and its inverted copy cancel halfway between the frames.
 
 ## 5. Making the waveforms equally loud: RMS
 
@@ -239,6 +241,8 @@ $$f_\text{note} = f_c \cdot 2^{\, t (n - 60)/12 \; - \; V (1 - v)}$$
 
 At 100 % tracking, a note an octave above middle C opens the filter an octave further. The softest notes are darkened by $V$ octaves and the hardest not at all. The result is kept between 20 Hz and 20 kHz.
 
+The voice keeps the velocity $v$ from the start of the note. Moving Filter Velocity $V$ while holding a soft note changes its cutoff target, which the filter glides to over 20 ms.
+
 Then, each sample, the filter envelope $e_\text{filter}$ (0 to 1) times its amount $E$ (−8 to +8 octaves) and the LFO's effect $L$ (octaves) move it again:
 
 $$f = f_\text{note} \cdot 2^{\, E e_\text{filter} + L}$$
@@ -302,11 +306,11 @@ Synced, the rate is a note length of $q$ quarter notes (a quarter note is 1, a b
 
 $$f_\text{LFO} = \frac{\text{BPM}/60}{q}, \text{ at most 50 Hz}$$
 
-While the song plays, the LFO's phase follows the song's position $P$ (in quarter notes):
+With Sync on and Retrigger off, the LFO follows the song's position when the host is playing and supplies that position. For a position $P$ in quarter notes, the target phase is
 
 $$\varphi = 2\pi \cdot \text{frac}\left( \frac{P}{q} \right)$$
 
-If it drifts more than $10^{-4}$ of a cycle from there (only a loop, a jump or starting playback does that), it fades to the right place over 5 ms.
+If the phase drifts more than $10^{-4}$ of a cycle from that target, it fades to the target over 5 ms. While stopped or without a song position, it carries on at the synced rate. With Sync and Retrigger both on, each note restarts the shared LFO at the synced rate, even during playback.
 
 ## 10. Smoothing and crossfades
 
