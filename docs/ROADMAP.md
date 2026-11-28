@@ -26,6 +26,8 @@ Along the way, the test tools also gained a reference render (`--record` / `--co
 
 ## Open issues from the code review
 
+Planned as steps 34a–34e, below. Each is ticked off here when its step is done.
+
 ### Wavetables and presets
 
 - [ ] **Finish wavetable loads when the editor is closed.** Start an import on Init and close the window before its next timer tick. The table loads, but Sine stays selected on reopening. Check that a successful import selects Imported even after the original editor is gone. [Editor import completion](../src/BoringSynthEditor.cpp#L269)
@@ -62,7 +64,14 @@ Along the way, the test tools also gained a reference render (`--record` / `--co
 **Decided for this phase:** wavetables go at the end of the existing Waveform menu, with the four basic waves treated as single-frame tables, on which Position does nothing; Position gets its own envelope rather than sharing the filter's, so the two can move separately; and imported audio is embedded rather than saved as a file path.
 
 **Phase 9: Ready to ship**
-- 34. Steinberg's VST3 validator; pluginval and the tests on every push (GitHub Actions); several DAWs; CPU measurement at 16 voices; installers and signed releases.
+
+First, the open issues above, in five steps. They only change unusual cases, so the reference render should stay identical.
+- 34a. Voices and MIDI: a host reset silences every voice, pedal-held and stolen-and-fading notes included; Reset All Controllers (CC 121) also lifts the sustain pedal and centres pitch bend on its channel; All Notes Off and All Sound Off (CC 123, 120) lift the pedal only on their own channel, not every channel as JUCE does; and following the song aims at the synced LFO's capped 50 Hz rate, not the uncapped one.
+- 34b. Envelopes and the tail: a note-off on a block's first sample uses that block's release settings, in all three envelopes; another note-off during a release (a second pedal-up) leaves it alone, so it ends on time, as most synths do; long, shallow decays reach sustain (the level kept as a `double` if the reference render stays identical, otherwise counted through the stage); and the tail reported to the host covers releases already under way, worked out each block.
+- 34c. Projects and presets: a project from a newer state version is refused rather than loaded and saved back as version 1 (first, as it's the only issue that can lose data); choosing a preset in the window tells the host its program changed; choosing the same preset again reloads it, while the host repeating its current program still does nothing; and a preset that fails to load says why, and the menu shows the one actually playing.
+- 34d. Loading wavetables: the processor, not the window's timer, switches Waveform to Imported once an import finishes, so it happens with the window closed; a preset or project chosen after an import began cancels that switch, so the latest choice wins; and Position and its envelope's controls are greyed out on a one-frame imported table, coming back for a table of several frames.
+- 34e. The render and compare tools: refuse to write the WAV over the MIDI file; reject numbers that can't be read (`waveform=Saw`, a tolerance of `typo`); let notes held by the pedal ring out at the end of the file; and read the tempo from timecode-based MIDI files.
+- 35. Steinberg's VST3 validator; pluginval and the tests on every push (GitHub Actions); several DAWs; CPU measurement at 16 voices; installers and signed releases.
 
 ## Not planned yet
 
