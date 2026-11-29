@@ -84,6 +84,28 @@ void testDecayToSustain()
     check (levels[4801] == 0.25f && levels[9599] == 0.25f, "after the decay, the level holds at the sustain level");
 }
 
+void testLongShallowDecay()
+{
+    constexpr int halfDecaySamples = 5 * 44100;
+    const boringsynth::Envelope::Settings settings { 0.0f, 10.0f, 0.99f, 0.005f };
+    auto envelope = makeEnvelope (settings.attackSeconds, settings.decaySeconds, settings.sustainLevel, settings.releaseSeconds);
+    envelope.setSampleRate (44100.0);
+    envelope.noteOn();
+
+    for (int i = 0; i < 2 * halfDecaySamples; ++i)
+    {
+        if (i % 512 == 0)
+            envelope.setSettings (settings);
+
+        envelope.getNextSample();
+
+        if (i == halfDecaySamples - 1)
+            check (std::abs (envelope.getLevel() - 0.995f) < 1.0e-6f, "a 10-second decay to 99% moves halfway by five seconds");
+    }
+
+    check (envelope.getLevel() == settings.sustainLevel, "a long, shallow decay reaches sustain on schedule");
+}
+
 void testReleaseTime()
 {
     // Released from a sustain of 0.5 with a 100 ms release: silent 4800 samples later.
@@ -180,6 +202,7 @@ void runEnvelopeTests()
     testInstantAttack();
     testAttackTime();
     testDecayToSustain();
+    testLongShallowDecay();
     testReleaseTime();
     testReleaseDuringAttack();
     testReleaseWithZeroSustain();

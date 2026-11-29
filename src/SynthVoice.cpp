@@ -165,6 +165,8 @@ void SynthVoice::stopNote (float, bool allowTailOff)
 {
     if (allowTailOff)
     {
+        // MIDI at sample zero can arrive before the voice renders with this block's settings.
+        updateEnvelopeSettings();
         ampEnvelope.noteOff();
         filterEnvelope.noteOff();
         positionEnvelope.noteOff();
@@ -223,12 +225,10 @@ void SynthVoice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSam
     useCurrentTable (juce::roundToInt (waveformCrossfadeSeconds * getSampleRate()));
     wavetablePosition.setTargetValue (parameters.wavetablePosition.load() / 100.0f);
     positionEnvAmount.setTargetValue (parameters.positionEnvAmount.load() / 100.0f);
-    positionEnvelope.setSettings (getPositionEnvelopeSettings());
 
     // Envelope and filter knob moves apply to the note already playing, though a release already under
     // way keeps the time it started with (see Envelope).
-    ampEnvelope.setSettings (getAmpEnvelopeSettings());
-    filterEnvelope.setSettings (getFilterEnvelopeSettings());
+    updateEnvelopeSettings();
     updateFilterTargets();
 
     for (int i = startSample; i < startSample + numSamples; ++i)
@@ -435,6 +435,13 @@ void SynthVoice::endNote()
     phaseDelta = 0.0;
     heldTable = nullptr;
     heldPreviousTable = nullptr;
+}
+
+void SynthVoice::updateEnvelopeSettings()
+{
+    ampEnvelope.setSettings (getAmpEnvelopeSettings());
+    filterEnvelope.setSettings (getFilterEnvelopeSettings());
+    positionEnvelope.setSettings (getPositionEnvelopeSettings());
 }
 
 Envelope::Settings SynthVoice::getAmpEnvelopeSettings() const

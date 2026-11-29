@@ -102,6 +102,20 @@ void testSustainPedalAfterRelease()
     check (lastNonZeroIndex (output) <= endWithoutPedal, "pressing the pedal after a key is released doesn't hold the note");
 }
 
+void testRepeatedPedalUpKeepsRelease()
+{
+    auto renderRelease = [] (const std::vector<TimedMessage>& events)
+    {
+        return render ({ .numSamples = 84000, .events = events,
+                         .setUp = [] (juce::AudioProcessor& p) { setParameter (p, "ampRelease", 1.0f); } });
+    };
+    std::vector<TimedMessage> events { { 0, noteOn (69) }, { 1, controller (sustainPedal, 127) },
+                                       { keyUp, noteOff (69) }, { 9600, controller (sustainPedal, 0) } };
+    const auto once = renderRelease (events);
+    events.push_back ({ 33600, controller (sustainPedal, 0) });
+    check (renderRelease (events) == once, "a repeated pedal-up leaves an in-progress release unchanged");
+}
+
 void testSustainPedalThreshold()
 {
     // MIDI treats pedal values of 64 and up as down, and 63 and below as up.
@@ -440,6 +454,7 @@ void runNoteTests()
     testSustainPedalHoldsNotes();
     testSustainPedalPressedDuringNote();
     testSustainPedalAfterRelease();
+    testRepeatedPedalUpKeepsRelease();
     testSustainPedalThreshold();
     testSustainPedalIsPerChannel();
     testChannelModeMessagesLiftOnlyTheirPedal();

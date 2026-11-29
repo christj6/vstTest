@@ -125,6 +125,7 @@ private:
     std::vector<SynthVoice*> voices;
 
     std::atomic<float> playedPosition { -1.0f }; // see getPlayedPosition
+    std::atomic<double> remainingReleaseSeconds { 0.0 }; // longest release in progress after the last block
 
     // How big the editor's window is drawn (1 is its normal size), kept here so the window reopens at
     // the same size and the project remembers it. Not a parameter, and not saved in presets.
@@ -136,7 +137,7 @@ private:
 
     float getVolumeGain() const;
     int getUserPresetProgram() const;
-    void publishPlayedPosition() noexcept;
+    void publishVoiceState() noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BoringSynthProcessor)
 };

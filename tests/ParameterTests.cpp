@@ -220,6 +220,40 @@ void testAmpEnvelopeParameters()
     check (std::abs (processor->getTailLengthSeconds() - 2.0) < 0.001, "the plug-in reports its release time as its tail length");
 }
 
+void testTailLengthTracksReleases()
+{
+    constexpr int release = 8 * 512;
+    constexpr int shorten = release + 48 * 512;
+    constexpr int later = shorten + 12 * 512;
+    constexpr int finished = release + 200 * 512;
+    double tailAfterShortening = 0.0, tailLater = 0.0, tailFinished = 0.0;
+
+    const auto output = render ({ .numSamples = finished + 512,
+                                  .events = { { 0, noteOn (69) }, { release, noteOff (69) },
+                                              { shorten, noteOn (72) }, { shorten + 128, noteOff (72) } },
+                                  .setUp = [] (juce::AudioProcessor& p) { setParameter (p, "ampRelease", 2.0f); },
+                                  .beforeEachBlock = [&] (juce::AudioProcessor& p, int blockStart)
+                                  {
+                                      if (blockStart == shorten)
+                                      {
+                                          setParameter (p, "ampRelease", 0.25f);
+                                          tailAfterShortening = p.getTailLengthSeconds();
+                                      }
+                                      else if (blockStart == later)
+                                          tailLater = p.getTailLengthSeconds();
+                                      else if (blockStart == finished)
+                                          tailFinished = p.getTailLengthSeconds();
+                                  } });
+    const auto audioEnd = lastNonZeroIndex (output) + 1;
+    const auto remainingAtShorten = (audioEnd - shorten) / testSampleRate;
+    const auto remainingLater = (audioEnd - later) / testSampleRate;
+    check (remainingAtShorten > 1.4 && tailAfterShortening >= remainingAtShorten && tailAfterShortening < remainingAtShorten + 0.02,
+           "the host tail still covers a long release when Amp Release is shortened");
+    check (tailLater >= remainingLater && tailLater < remainingLater + 0.02,
+           "the host tail counts down and follows the longest release across voices");
+    check (std::abs (tailFinished - 0.25) < 0.001, "the host tail returns to Amp Release after the voices finish");
+}
+
 void testFilterParameters()
 {
     auto processor = createProcessor();
@@ -674,6 +708,7 @@ void runParameterTests()
     testPitchBendRangeParameter();
     testWaveformParameter();
     testAmpEnvelopeParameters();
+    testTailLengthTracksReleases();
     testFilterParameters();
     testFilterEnvelopeParameters();
     testFilterVelocityParameter();

@@ -916,6 +916,45 @@ void testFilterEnvelopeRelease()
            "after note off, the filter envelope's release closes the cutoff over the release time");
 }
 
+void testReleaseAutomationAtNoteOff()
+{
+    const auto checkRelease = [] (const char* parameter, const ProcessorSetUp& setUp, const char* envelope)
+    {
+        for (const auto offset : { 0, 1 })
+        {
+            const auto renderRelease = [&] (bool automate)
+            {
+                return render ({ .numSamples = changeSample + 12000,
+                                 .events = { { 0, noteOn (69) }, { changeSample + offset, noteOff (69) } },
+                                 .setUp = [&] (juce::AudioProcessor& p)
+                                 {
+                                     setUp (p);
+                                     setParameter (p, parameter, automate ? 0.005f : 1.0f);
+                                 },
+                                 .beforeEachBlock = [&] (juce::AudioProcessor& p, int blockStart)
+                                 {
+                                     if (automate && blockStart == changeSample)
+                                         setParameter (p, parameter, 1.0f);
+                                 } });
+            };
+            const auto description = juce::String (envelope) + " release uses the automated time at block sample " + juce::String (offset);
+            check (renderRelease (true) == renderRelease (false), description.toRawUTF8());
+        }
+    };
+
+    checkRelease ("ampRelease", withEnvelope (0.0f, 0.2f, 100.0f, 1.0f), "Amp");
+    checkRelease ("positionRelease", [] (juce::AudioProcessor& p)
+    {
+        withPositionEnvelope ({ .amount = 100.0f, .sustain = 100.0f }) (p);
+        setParameter (p, "ampRelease", 2.0f);
+    }, "Position");
+    checkRelease ("filterRelease", [] (juce::AudioProcessor& p)
+    {
+        withFilterEnvelope (110.0f, 2.0f, { .sustainPercent = 100.0f }) (p);
+        setParameter (p, "ampRelease", 2.0f);
+    }, "Filter");
+}
+
 void testEachNoteHasItsOwnFilterEnvelope()
 {
     // One note is held; half a second later, when its pluck has long decayed, a second note starts.
@@ -1193,6 +1232,7 @@ void runSoundTests()
     testFilterEnvelopeDecays();
     testFilterEnvelopeAttack();
     testFilterEnvelopeRelease();
+    testReleaseAutomationAtNoteOff();
     testEachNoteHasItsOwnFilterEnvelope();
     testFilterEnvelopeBlockSizeIndependence();
     testExtremeFilterEnvelopeStaysFinite();

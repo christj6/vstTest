@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace boringsynth
 {
@@ -54,17 +56,16 @@ public:
         else
         {
             level = 1.0f;
-            stage = Stage::decay;
+            beginDecay();
         }
     }
 
     // Starts the release from wherever the level is now. The release lasts releaseSeconds from
-    // here, whatever stage the note was in; changing the release time afterwards doesn't change a
-    // release already under way. (A new attack or decay time, by contrast, changes the slope of a
-    // stage already under way, from where it is: it doesn't then take that time from there.)
+    // here. Later note-offs and release time changes leave it running at the same slope. A new
+    // attack or decay time changes that stage's slope from its current level.
     void noteOff() noexcept
     {
-        if (stage == Stage::idle)
+        if (stage == Stage::idle || stage == Stage::release)
             return;
 
         if (settings.releaseSeconds <= 0.0f || level <= 0.0f)
@@ -94,21 +95,24 @@ public:
                 if (level >= 1.0f)
                 {
                     level = 1.0f;
-                    stage = Stage::decay;
+                    beginDecay();
                 }
 
                 break;
 
             case Stage::decay:
-                level -= decayStep;
+            {
+                const auto nextLevel = decayStartLevel - decayStep * ++decaySamples;
+                level = (float) nextLevel;
 
-                if (level <= settings.sustainLevel)
+                if (nextLevel <= settings.sustainLevel)
                 {
                     level = settings.sustainLevel;
                     stage = Stage::sustain;
                 }
 
                 break;
+            }
 
             case Stage::sustain:
                 // Glide towards the sustain level, in case it has changed.
@@ -140,8 +144,28 @@ public:
     // The level the next sample will have, without moving on.
     float getLevel() const noexcept { return level; }
 
+    double getRemainingReleaseSeconds() const noexcept
+    {
+        if (stage != Stage::release)
+            return 0.0;
+
+        // Bound the remaining samples using the largest rounding error a float subtraction can
+        // make at this level. The spacing between floats only shrinks as the level falls.
+        const auto rounding = 0.5 * ((double) level - std::nextafter (level, 0.0f));
+        const auto minimumStep = releaseStep - rounding;
+        return minimumStep > 0.0 ? std::ceil (level / minimumStep) / sampleRate
+                                 : std::numeric_limits<double>::infinity();
+    }
+
 private:
     enum class Stage { idle, attack, decay, sustain, release };
+
+    void beginDecay() noexcept
+    {
+        stage = Stage::decay;
+        decayStartLevel = 1.0;
+        decaySamples = 0;
+    }
 
     void updateSteps() noexcept
     {
@@ -150,18 +174,33 @@ private:
 
         // An attack or decay time of 0 takes a single sample.
         attackStep = settings.attackSeconds > 0.0f ? (float) (1.0 / (settings.attackSeconds * sampleRate)) : 1.0f;
-        decayStep = settings.decaySeconds > 0.0f ? (float) ((1.0 - settings.sustainLevel) / (settings.decaySeconds * sampleRate)) : 1.0f;
+        const auto newDecayStep = settings.decaySeconds > 0.0f ? (1.0 - settings.sustainLevel) / (settings.decaySeconds * sampleRate) : 1.0;
 
-        // If the sustain level is raised above a note still in its decay, there's nothing left to
-        // decay: let the sustain stage glide it up instead.
-        if (stage == Stage::decay && level <= settings.sustainLevel)
-            stage = Stage::sustain;
+        if (stage == Stage::decay)
+        {
+            // A sustain level above the current decay level is reached by the sustain glide.
+            if (level <= settings.sustainLevel)
+                stage = Stage::sustain;
+            else if (newDecayStep != decayStep)
+            {
+                // Start counting at the current level when the slope changes.
+                decayStartLevel -= decayStep * decaySamples;
+                decaySamples = 0;
+            }
+        }
+
+        decayStep = newDecayStep;
     }
 
     Settings settings;
     double sampleRate = 0.0;
     float attackStep = 1.0f;
-    float decayStep = 1.0f;
+
+    // Count samples along the decay so a step smaller than the spacing between floats accumulates.
+    double decayStep = 1.0;
+    double decayStartLevel = 1.0;
+    int decaySamples = 0;
+
     float releaseStep = 0.0f;
     float sustainGlideStep = 1.0f;
     float level = 0.0f;

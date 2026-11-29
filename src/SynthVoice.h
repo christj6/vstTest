@@ -87,6 +87,7 @@ public:
 
     // Where in a wavetable's frames the note last read, from 0 to 1, its envelope and the LFO included.
     float getLastPosition() const noexcept { return lastPosition; }
+    double getRemainingReleaseSeconds() const noexcept { return ampEnvelope.getRemainingReleaseSeconds(); }
 
 private:
     // A note that was cut off while still sounding: most often because the voice was stolen for a
@@ -179,6 +180,7 @@ private:
     double getBendRatio() const;
     const MultiFrameWaveTable& useCurrentTable (int crossfadeSamples);
     void endNote();
+    void updateEnvelopeSettings();
     Envelope::Settings getAmpEnvelopeSettings() const;
     Envelope::Settings getFilterEnvelopeSettings() const;
     Envelope::Settings getPositionEnvelopeSettings() const;

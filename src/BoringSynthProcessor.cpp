@@ -104,6 +104,7 @@ BoringSynthProcessor::BoringSynthProcessor()
 void BoringSynthProcessor::prepareToPlay (double sampleRate, int)
 {
     synth.setCurrentPlaybackSampleRate (sampleRate);
+    publishVoiceState();
 
     // Start at the current volume rather than gliding to it, so a project's saved volume
     // doesn't fade in when playback starts.
@@ -115,7 +116,7 @@ void BoringSynthProcessor::reset()
 {
     const juce::ScopedLock sl (getCallbackLock());
     synth.resetVoices();
-    playedPosition.store (-1.0f);
+    publishVoiceState();
 }
 
 juce::AudioProcessorEditor* BoringSynthProcessor::createEditor()
@@ -136,27 +137,36 @@ void BoringSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     synth.setTransport (readTransport (getPlayHead()));
     wavetableImporter.prepareForBlock();
     synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples());
-    publishPlayedPosition();
+    publishVoiceState();
     volumeGain.setTargetValue (getVolumeGain());
     volumeGain.applyGain (buffer, buffer.getNumSamples());
     protectOutput (buffer);
 }
 
-void BoringSynthProcessor::publishPlayedPosition() noexcept
+void BoringSynthProcessor::publishVoiceState() noexcept
 {
     const SynthVoice* newest = nullptr;
+    double longestRelease = 0.0;
 
     for (const auto* voice : voices)
-        if (voice->isVoiceActive() && (newest == nullptr || newest->wasStartedBefore (*voice)))
+    {
+        if (! voice->isVoiceActive())
+            continue;
+
+        if (newest == nullptr || newest->wasStartedBefore (*voice))
             newest = voice;
 
+        longestRelease = std::max (longestRelease, voice->getRemainingReleaseSeconds());
+    }
+
     playedPosition.store (newest != nullptr ? newest->getLastPosition() : -1.0f);
+    remainingReleaseSeconds.store (longestRelease);
 }
 
 double BoringSynthProcessor::getTailLengthSeconds() const
 {
-    // How long notes keep sounding after their keys are released.
-    return ampRelease->load();
+    // Cover both notes released now and those still fading after a longer release setting.
+    return std::max ((double) ampRelease->load(), remainingReleaseSeconds.load());
 }
 
 int BoringSynthProcessor::getNumPrograms()
