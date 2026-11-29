@@ -97,6 +97,7 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
                                       WavetableImporter& importer, const std::atomic<float>& playedPosition)
     : AudioProcessorEditor (processor),
       parameters (state),
+      synthProcessor (processor),
       presets (presetManager),
       scale (windowScale),
       wavetableDisplay (tables, importer, *state.getRawParameterValue (waveformId), *state.getRawParameterValue (wavetablePositionId), playedPosition),
@@ -117,6 +118,8 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
 
     refreshPresetMenu();
     presets.addChangeListener (this);
+
+    synthProcessor.getNewerProjectNotice().addChangeListener (this);
 
     loadWavetableButton.setComponentID ("loadWavetable");
     loadWavetableButton.onClick = [this] { chooseWavetable(); };
@@ -174,6 +177,7 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
 BoringSynthEditor::~BoringSynthEditor()
 {
     wavetableImporter.removeChangeListener (this);
+    synthProcessor.getNewerProjectNotice().removeChangeListener (this);
     presets.removeChangeListener (this);
 }
 
@@ -216,7 +220,10 @@ void BoringSynthEditor::showCurrentPreset()
 {
     const auto current = presets.getCurrentPresetName();
 
-    if (presets.getCurrentFactoryPreset() >= 0)
+    // The settings playing aren't the project's, so the menu says so rather than naming a preset.
+    if (synthProcessor.isKeepingNewerProject())
+        presetMenu.setText (newerProjectText, juce::dontSendNotification);
+    else if (presets.getCurrentFactoryPreset() >= 0)
         presetMenu.setSelectedId (firstFactoryItemId + presets.getCurrentFactoryPreset(), juce::dontSendNotification);
     else if (userPresetNames.contains (current))
         presetMenu.setSelectedId (firstUserItemId + userPresetNames.indexOf (current), juce::dontSendNotification);
@@ -295,7 +302,7 @@ void BoringSynthEditor::savePreset (const juce::String& name)
 
 void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
-    if (source == &presets)
+    if (source == &presets || source == &synthProcessor.getNewerProjectNotice())
         showCurrentPreset();
 
     showWavetableStatus();
@@ -318,7 +325,7 @@ void BoringSynthEditor::chooseWavetable()
 
 void BoringSynthEditor::loadWavetable (const juce::File& file)
 {
-    static_cast<BoringSynthProcessor&> (*getAudioProcessor()).loadWavetable (file);
+    synthProcessor.loadWavetable (file);
     showWavetableStatus();
 }
 

@@ -234,23 +234,37 @@ int BoringSynthProcessor::getUserPresetProgram() const
     return presets.getNumFactoryPresets();
 }
 
+juce::ValueTree BoringSynthProcessor::createState()
+{
+    auto state = parameters.copyState();
+    state.setProperty (stateVersionId, currentStateVersion, nullptr);
+    presets.writeTo (state);
+    wavetableImporter.writeTo (state);
+    return state;
+}
+
+bool BoringSynthProcessor::isKeepingNewerProject()
+{
+    const auto state = createState();
+    const juce::ScopedLock sl (projectStateLock);
+    return newerProjectState.getSize() != 0 && state.isEquivalentTo (stateWhenNewerProjectArrived);
+}
+
 void BoringSynthProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    auto state = createState();
+
     {
         const juce::ScopedLock sl (projectStateLock);
 
-        if (newerProjectState.getSize() != 0)
+        if (newerProjectState.getSize() != 0 && state.isEquivalentTo (stateWhenNewerProjectArrived))
         {
             destData = newerProjectState;
             return;
         }
     }
 
-    auto state = parameters.copyState();
-    state.setProperty (stateVersionId, currentStateVersion, nullptr);
-    presets.writeTo (state);
     state.setProperty (editorScaleId, editorScale.load(), nullptr);
-    wavetableImporter.writeTo (state);
 
     if (const auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -265,19 +279,28 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     if (xml == nullptr || ! xml->hasTagName (stateTag))
         return;
 
-    const auto isNewer = xml->getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion;
+    // A project from a newer version might mean something different by the same settings, so it isn't
+    // loaded. Its bytes are kept to save back unless something changes (see getStateInformation), and
+    // the window says so.
+    if (xml->getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
+    {
+        const auto state = createState();
+
+        {
+            const juce::ScopedLock sl (projectStateLock);
+            newerProjectState.replaceAll (data, (size_t) sizeInBytes);
+            stateWhenNewerProjectArrived = state;
+        }
+
+        newerProjectNotice.sendChangeMessage();
+        return;
+    }
 
     {
         const juce::ScopedLock sl (projectStateLock);
-
-        if (isNewer)
-            newerProjectState.replaceAll (data, (size_t) sizeInBytes);
-        else
-            newerProjectState.reset();
+        newerProjectState.reset();
+        stateWhenNewerProjectArrived = {};
     }
-
-    if (isNewer)
-        return;
 
     const juce::ScopedLock sl (wavetableSelectionLock);
     wavetableImporter.cancelImport();

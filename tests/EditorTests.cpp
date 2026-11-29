@@ -1,5 +1,6 @@
 #include "TestHelpers.h"
 
+#include "BoringSynthEditor.h"
 #include "BoringSynthProcessor.h"
 #include "FactoryPresets.h"
 #include "WavetableDisplay.h"
@@ -729,6 +730,56 @@ void testPresetMenu()
     folder.deleteRecursively();
 }
 
+void testNewerProjectShownInPresetMenu()
+{
+    // A project from a newer version isn't loaded. The preset menu says so, whether the window is open when
+    // the project arrives or opens afterwards, rather than naming a preset; until anything changes, when
+    // saving would save your settings instead.
+    auto processor = std::unique_ptr<boringsynth::BoringSynthProcessor> (dynamic_cast<boringsynth::BoringSynthProcessor*> (createPluginFilter()));
+    juce::MemoryBlock state;
+    processor->getStateInformation (state);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    xml->setAttribute ("stateVersion", 2);
+    juce::MemoryBlock newer;
+    juce::AudioProcessor::copyXmlToBinary (*xml, newer);
+    auto& presets = processor->getPresetManager();
+
+    // Opens the window, does something with it open, and returns what the preset menu shows then.
+    const auto menuText = [&] (std::function<void()> whileOpen)
+    {
+        auto* editor = processor->createEditorAndMakeActive();
+        auto* menu = dynamic_cast<juce::ComboBox*> (findDescendant (*editor, "presetMenu"));
+
+        if (whileOpen)
+        {
+            whileOpen();
+            processor->getNewerProjectNotice().dispatchPendingMessages();
+            presets.dispatchPendingMessages();
+        }
+
+        const auto text = menu != nullptr ? menu->getText() : juce::String ("(no preset menu)");
+        closeEditor (*processor);
+        return text;
+    };
+
+    const auto ordinary = menuText ({});
+    const auto arriving = menuText ([&] { processor->setStateInformation (newer.getData(), (int) newer.getSize()); });
+    const auto reopened = menuText ({});
+    setParameter (*processor, "volume", -6.0f);
+    const auto afterAChange = menuText ({});
+    processor->setStateInformation (newer.getData(), (int) newer.getSize());
+    const auto afterAPreset = menuText ([&] { presets.loadFactoryPreset (2); });
+
+    const juce::String notice = boringsynth::BoringSynthEditor::newerProjectText;
+    std::printf ("      preset menu: ordinary '%s', arriving '%s', reopened '%s', after a change '%s', after a preset '%s'\n",
+                 ordinary.toRawUTF8(), arriving.toRawUTF8(), reopened.toRawUTF8(), afterAChange.toRawUTF8(), afterAPreset.toRawUTF8());
+    check (ordinary == presets.getFactoryPresetName (0), "an ordinary project shows its preset");
+    check (arriving == notice, "a newer project arriving while the window is open shows in the preset menu");
+    check (reopened == notice, "the window opened on an unchanged newer project shows it in the preset menu");
+    check (afterAChange == presets.getFactoryPresetName (0), "once anything has changed, the window opens on the preset again");
+    check (afterAPreset == presets.getFactoryPresetName (2), "choosing a preset shows that preset");
+}
+
 } // namespace
 
 void runEditorTests()
@@ -750,6 +801,7 @@ void runEditorTests()
     testWindowScales();
     testWindowSizeRemembered();
     testPresetMenu();
+    testNewerProjectShownInPresetMenu();
 }
 
 int saveEditorSnapshot (const char* path, float displayScale, const juce::String& presetName)

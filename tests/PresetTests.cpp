@@ -383,10 +383,26 @@ void testNewerProjectIsPreserved()
     synth->getStateInformation (saved);
     check (saved == newer, "saving after a newer project is refused preserves its exact bytes");
 
-    setParameter (*synth, "volume", -6.0f);
     synth->setStateInformation (nullptr, 0);
     synth->getStateInformation (saved);
-    check (saved == newer, "edits and empty state leave the preserved newer project bytes intact");
+    check (saved == newer && synth->isKeepingNewerProject(), "empty state leaves the preserved newer project bytes intact");
+
+    // Once anything changes, saving saves the settings you now have, rather than throwing them away.
+    const auto volumeBefore = getParameter (*synth, "volume");
+    setParameter (*synth, "volume", -6.0f);
+    synth->getStateInformation (saved);
+    auto reloaded = createSynth();
+    reloaded->setStateInformation (saved.getData(), (int) saved.getSize());
+    check (! synth->isKeepingNewerProject() && saved != newer && std::abs (getParameter (*reloaded, "volume") - -6.0f) < 0.01f,
+           "after an edit, saving saves the edited settings rather than the newer project");
+
+    setParameter (*synth, "volume", volumeBefore);
+    synth->getStateInformation (saved);
+    check (synth->isKeepingNewerProject() && saved == newer, "putting the edit back keeps the newer project again");
+
+    synth->getPresetManager().loadFactoryPreset (2);
+    synth->getStateInformation (saved);
+    check (! synth->isKeepingNewerProject() && saved != newer, "choosing a preset counts as a change");
 
     synth->setStateInformation (supported.getData(), (int) supported.getSize());
     synth->getStateInformation (saved);

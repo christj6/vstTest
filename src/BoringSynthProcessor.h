@@ -64,6 +64,12 @@ public:
 
     PresetManager& getPresetManager() noexcept { return presets; }
 
+    // Whether the last project loaded was saved by a newer version of the plug-in, so wasn't loaded,
+    // and nothing has changed since: saving now would save that project as it was. The notice sends a
+    // change message when such a project arrives.
+    bool isKeepingNewerProject();
+    juce::ChangeBroadcaster& getNewerProjectNotice() noexcept { return newerProjectNotice; }
+
     const WaveformTables& getWaveformTables() const noexcept { return *waveformTables; }
 
     // Where in a wavetable's frames the newest note playing has got to, from 0 to 1, or negative with no
@@ -139,9 +145,13 @@ private:
     // the same size and the project remembers it. Not a parameter, and not saved in presets.
     std::atomic<float> editorScale { 1.0f };
 
-    // Host state callbacks preserve an unsupported project chunk until a supported project is loaded.
+    // A project from a newer version of the plug-in isn't loaded. Its bytes are kept, with what our own
+    // state was when it arrived, so saving with nothing changed gives the newer version its project back.
+    // Once anything changes, saving saves the settings you now have instead.
     juce::CriticalSection projectStateLock;
     juce::MemoryBlock newerProjectState;
+    juce::ValueTree stateWhenNewerProjectArrived;
+    juce::ChangeBroadcaster newerProjectNotice;
 
     // Smoothed linearly in gain rather than in dB, because the minimum volume is a gain of
     // exactly 0, which multiplicative (dB-style) smoothing can never reach.
@@ -149,6 +159,7 @@ private:
 
     float getVolumeGain() const;
     int getUserPresetProgram() const;
+    juce::ValueTree createState(); // what a project saves, apart from the window's size
     void publishVoiceState() noexcept;
     void timerCallback() override;
 

@@ -35,6 +35,10 @@ class BoringSynthEditor  : public juce::AudioProcessorEditor,
                            private juce::ChangeListener
 {
 public:
+    // What the preset menu shows when the project is from a newer version of the plug-in, so wasn't
+    // loaded, and nothing has changed since.
+    static constexpr const char* newerProjectText = "(Project from a newer BoringSynth)";
+
     // How big the window can be drawn, as a share of its normal size.
     static constexpr float minScale = 0.75f;
     static constexpr float maxScale = 2.0f;
@@ -92,6 +96,7 @@ private:
     };
 
     juce::AudioProcessorValueTreeState& parameters;
+    BoringSynthProcessor& synthProcessor;
     PresetManager& presets;
     std::atomic<float>& scale;
 

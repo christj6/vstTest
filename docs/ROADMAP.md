@@ -35,7 +35,7 @@ Planned as steps 34a–34e, below. Each is ticked off here when its step is done
 - [x] **Reload a preset chosen again in the plug-in menu.** Choosing the same factory or user preset reloads its saved settings. Hosts can repeat their current program to keep the live settings. [Preset menu](../src/BoringSynthEditor.cpp#L185)
 - [x] **Show which preset actually loaded.** A failed load explains the error and restores the active preset in the menu. [Preset selection](../src/BoringSynthEditor.cpp#L231)
 - [x] **Notify the DAW when the editor changes programs.** Choosing a factory or user preset in the menu sends a program-change notification after it loads. [Preset selection](../src/BoringSynthEditor.cpp#L231)
-- [x] **Protect projects saved in a newer state format.** An unsupported project leaves the current settings intact and is returned byte for byte on save until a supported project loads. [Project restore](../src/BoringSynthProcessor.cpp#L225)
+- [x] **Protect projects saved in a newer state format.** An unsupported project isn't loaded, and the preset menu says so. Saving with nothing changed returns it byte for byte; once anything changes, saving saves the settings you now have, so edits are never silently thrown away. [Project restore](../src/BoringSynthProcessor.cpp#L273)
 - [x] **Disable Position controls for single-frame imports.** Imported enables Position and its envelope controls once its table has several frames. [Waveform controls](../src/BoringSynthEditor.cpp#L336)
 
 ### Playback and MIDI
