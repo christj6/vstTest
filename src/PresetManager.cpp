@@ -96,15 +96,30 @@ juce::StringArray PresetManager::getUserPresetNames() const
     return names;
 }
 
-bool PresetManager::loadUserPreset (const juce::String& name)
+juce::Result PresetManager::loadUserPreset (const juce::String& name)
 {
-    const auto xml = juce::XmlDocument::parse (getUserPresetFile (name));
+    const auto file = getUserPresetFile (name);
 
-    if (xml == nullptr || ! applyPresetXml (*xml))
-        return false;
+    if (! file.existsAsFile())
+        return juce::Result::fail ("The preset file is missing.");
 
-    setCurrentPreset (getUserPresetFile (name).getFileNameWithoutExtension(), -1);
-    return true;
+    juce::FileInputStream input (file);
+    const auto text = input.openedOk() ? input.readEntireStreamAsString() : juce::String();
+
+    if (input.getStatus().failed())
+        return juce::Result::fail ("The preset file couldn't be read. " + input.getStatus().getErrorMessage());
+
+    juce::XmlDocument document (text);
+    const auto xml = document.getDocumentElement();
+
+    if (xml == nullptr)
+        return juce::Result::fail ("The preset file contains invalid XML.");
+
+    if (const auto result = applyPresetXml (*xml); result.failed())
+        return result;
+
+    setCurrentPreset (file.getFileNameWithoutExtension(), -1);
+    return juce::Result::ok();
 }
 
 bool PresetManager::saveUserPreset (const juce::String& name)
@@ -152,10 +167,13 @@ std::unique_ptr<juce::XmlElement> PresetManager::createPresetXml() const
     return state.createXml();
 }
 
-bool PresetManager::applyPresetXml (const juce::XmlElement& xml)
+juce::Result PresetManager::applyPresetXml (const juce::XmlElement& xml)
 {
-    if (! xml.hasTagName (stateTag) || xml.getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
-        return false;
+    if (! xml.hasTagName (stateTag))
+        return juce::Result::fail ("Expected a BoringSynth preset file.");
+
+    if (xml.getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
+        return juce::Result::fail ("This preset requires a newer version of BoringSynth.");
 
     // Its imported wavetable first, if it has one, so it's ready when Waveform turns to it.
     if (const auto* saved = xml.getChildByName (WavetableImporter::stateChildId))
@@ -175,7 +193,7 @@ bool PresetManager::applyPresetXml (const juce::XmlElement& xml)
         return {};
     });
 
-    return true;
+    return juce::Result::ok();
 }
 
 juce::File PresetManager::getUserPresetFile (const juce::String& name) const

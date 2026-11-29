@@ -202,6 +202,16 @@ int BoringSynthProcessor::getUserPresetProgram() const
 
 void BoringSynthProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    {
+        const juce::ScopedLock sl (projectStateLock);
+
+        if (newerProjectState.getSize() != 0)
+        {
+            destData = newerProjectState;
+            return;
+        }
+    }
+
     auto state = parameters.copyState();
     state.setProperty (stateVersionId, currentStateVersion, nullptr);
     presets.writeTo (state);
@@ -219,6 +229,20 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     const auto xml = getXmlFromBinary (data, sizeInBytes);
 
     if (xml == nullptr || ! xml->hasTagName (stateTag))
+        return;
+
+    const auto isNewer = xml->getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion;
+
+    {
+        const juce::ScopedLock sl (projectStateLock);
+
+        if (isNewer)
+            newerProjectState.replaceAll (data, (size_t) sizeInBytes);
+        else
+            newerProjectState.reset();
+    }
+
+    if (isNewer)
         return;
 
     auto state = juce::ValueTree::fromXml (*xml);

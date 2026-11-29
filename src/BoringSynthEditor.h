@@ -59,6 +59,7 @@ private:
     struct PresetMenu  : public juce::ComboBox
     {
         std::function<void()> beforeShowing;
+        void addPresetItem (const juce::String& name, int id);
 
         void showPopup() override
         {
@@ -133,6 +134,7 @@ private:
     void showWhichRateApplies (bool synced);
 
     void refreshPresetMenu();
+    void showCurrentPreset();
     void presetChosen();
     void askToSavePreset();
     void savePreset (const juce::String& name);

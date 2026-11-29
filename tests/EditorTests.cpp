@@ -624,7 +624,11 @@ void testPresetMenu()
     auto processor = std::unique_ptr<boringsynth::BoringSynthProcessor> (dynamic_cast<boringsynth::BoringSynthProcessor*> (createPluginFilter()));
     auto& presets = processor->getPresetManager();
     presets.setUserPresetFolder (folder);
+    constexpr float userVolume = -9.0f;
+    setParameter (*processor, "volume", userVolume);
     presets.saveUserPreset ("Mine");
+    const auto missingFile = folder.getChildFile ("Unavailable.xml");
+    presets.createPresetXml()->writeTo (missingFile);
     presets.dispatchPendingMessages();
 
     auto* editor = processor->createEditorAndMakeActive();
@@ -650,20 +654,77 @@ void testPresetMenu()
         expected.add (presets.getFactoryPresetName (i));
 
     expected.add ("Mine");
+    expected.add ("Unavailable");
     std::printf ("      preset menu: %s (showing '%s')\n", items.joinIntoString (", ").toRawUTF8(), menu->getText().toRawUTF8());
     check (items == expected && menu->getText() == "Mine", "the preset menu lists the factory presets, then yours, and shows the current one");
 
-    menu->setSelectedItemIndex (1, juce::sendNotificationSync);
-    presets.dispatchPendingMessages();
-    const auto picked = presets.getCurrentPresetName() == presets.getFactoryPresetName (1) && menu->getText() == presets.getFactoryPresetName (1);
+    struct ProgramListener final : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
 
+        void audioProcessorChanged (juce::AudioProcessor* p, const ChangeDetails& details) override
+        {
+            if (details.programChanged)
+                changes.push_back (p->getCurrentProgram());
+        }
+
+        std::vector<int> changes;
+    } listener;
+    processor->addListener (&listener);
+
+    // Apply a popup choice as JUCE does, then dispatch the preset manager's display update.
+    const auto choose = [&] (int index)
+    {
+        const auto id = menu->getItemId (index);
+
+        for (juce::PopupMenu::MenuItemIterator iter (*menu->getRootMenu()); iter.next();)
+        {
+            auto& item = iter.getItem();
+
+            if (item.itemID != id)
+                continue;
+
+            if (item.customCallback == nullptr || item.customCallback->menuItemTriggered())
+                menu->setSelectedId (id, juce::sendNotificationSync);
+
+            break;
+        }
+
+        presets.dispatchPendingMessages();
+    };
+
+    choose (1);
+    check (presets.getCurrentPresetName() == presets.getFactoryPresetName (1) && menu->getText() == presets.getFactoryPresetName (1),
+           "picking a preset from the menu loads it");
+    check (listener.changes == std::vector<int> { 1 }, "choosing a factory preset tells the host its program changed");
+
+    const auto factoryVolume = getParameter (*processor, "volume");
+    setParameter (*processor, "volume", -30.0f);
+    choose (1);
+    check (getParameter (*processor, "volume") == factoryVolume, "explicitly choosing the same factory preset reloads it");
+
+    listener.changes.clear();
+    choose (expected.indexOf ("Mine"));
+    check (listener.changes == std::vector<int> { processor->getNumPrograms() - 1 },
+           "choosing a user preset tells the host its program changed");
+    setParameter (*processor, "volume", -30.0f);
+    choose (expected.indexOf ("Mine"));
+    check (std::abs (getParameter (*processor, "volume") - userVolume) < 0.01f, "explicitly choosing the same user preset reloads it");
+
+    listener.changes.clear();
     processor->setCurrentProgram (3);
     presets.dispatchPendingMessages();
-    const auto followed = menu->getText() == presets.getFactoryPresetName (3);
+    check (menu->getText() == presets.getFactoryPresetName (3), "the preset menu follows a program change from the host");
+    check (listener.changes.empty(), "a program change from the host sends no editor program notification back");
 
-    check (picked, "picking a preset from the menu loads it");
-    check (followed, "the preset menu follows a program change from the host");
+    const auto activeVolume = getParameter (*processor, "volume");
+    missingFile.deleteFile();
+    choose (expected.indexOf ("Unavailable"));
+    check (menu->getText() == presets.getFactoryPresetName (3) && processor->getCurrentProgram() == 3
+               && getParameter (*processor, "volume") == activeVolume && listener.changes.empty(),
+           "a failed preset choice restores the active menu entry and leaves the sound and host program intact");
 
+    processor->removeListener (&listener);
     closeEditor (*processor);
     folder.deleteRecursively();
 }

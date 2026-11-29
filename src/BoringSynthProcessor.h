@@ -131,6 +131,10 @@ private:
     // the same size and the project remembers it. Not a parameter, and not saved in presets.
     std::atomic<float> editorScale { 1.0f };
 
+    // Host state callbacks preserve an unsupported project chunk until a supported project is loaded.
+    juce::CriticalSection projectStateLock;
+    juce::MemoryBlock newerProjectState;
+
     // Smoothed linearly in gain rather than in dB, because the minimum volume is a gain of
     // exactly 0, which multiplicative (dB-style) smoothing can never reach.
     juce::SmoothedValue<float> volumeGain;

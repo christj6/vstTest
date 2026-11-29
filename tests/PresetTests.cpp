@@ -263,10 +263,16 @@ void testBadPresetFilesAreRefused()
     scrambleParameters (*synth);
     presets.loadFactoryPreset (3);
     const auto before = valuesOf (*synth);
-    const auto refused = ! presets.loadUserPreset ("Garbage") && ! presets.loadUserPreset ("Other")
-                      && ! presets.loadUserPreset ("Future") && ! presets.loadUserPreset ("Not There");
+    const auto garbage = presets.loadUserPreset ("Garbage");
+    const auto other = presets.loadUserPreset ("Other");
+    const auto newer = presets.loadUserPreset ("Future");
+    const auto missing = presets.loadUserPreset ("Not There");
+    const auto refused = garbage.failed() && other.failed() && newer.failed() && missing.failed();
     check (refused && sameValues (valuesOf (*synth), before) && presets.getCurrentFactoryPreset() == 3,
            "a file that isn't a preset, or is from a newer version, is refused, changing nothing");
+    check (garbage.getErrorMessage().contains ("invalid XML") && other.getErrorMessage().contains ("BoringSynth preset")
+               && newer.getErrorMessage().contains ("newer version") && missing.getErrorMessage().contains ("missing"),
+           "preset load failures explain missing files, invalid XML, wrong formats and newer versions");
 }
 
 void testPresetNamesAreMadeSafe()
@@ -343,6 +349,49 @@ void testPresetSavedWithTheProject()
     check (old->getPresetManager().getCurrentPresetName().isEmpty() && old->getPresetManager().getCurrentFactoryPreset() == -1
                && old->getCurrentProgram() == old->getNumPrograms() - 1,
            "a project saved before presets existed shows no preset name, and the host sees the user-preset program");
+}
+
+void testNewerProjectIsPreserved()
+{
+    auto source = createSynth();
+    source->setCurrentProgram (1);
+    setParameter (*source, "volume", -18.0f);
+    juce::MemoryBlock supported;
+    source->getStateInformation (supported);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (supported.getData(), (int) supported.getSize());
+
+    if (xml == nullptr)
+    {
+        check (false, "the test can open the saved project state");
+        return;
+    }
+
+    xml->setAttribute ("stateVersion", 2);
+    xml->createNewChildElement ("FutureSettings")->setAttribute ("value", "Keep this");
+    juce::MemoryBlock newer;
+    juce::AudioProcessor::copyXmlToBinary (*xml, newer);
+    newer.append ("opaque", 6);
+
+    auto synth = createSynth();
+    synth->setCurrentProgram (3);
+    const auto before = valuesOf (*synth);
+    synth->setStateInformation (newer.getData(), (int) newer.getSize());
+    check (sameValues (valuesOf (*synth), before) && synth->getCurrentProgram() == 3,
+           "a newer project leaves the current parameters and preset intact");
+
+    juce::MemoryBlock saved;
+    synth->getStateInformation (saved);
+    check (saved == newer, "saving after a newer project is refused preserves its exact bytes");
+
+    setParameter (*synth, "volume", -6.0f);
+    synth->setStateInformation (nullptr, 0);
+    synth->getStateInformation (saved);
+    check (saved == newer, "edits and empty state leave the preserved newer project bytes intact");
+
+    synth->setStateInformation (supported.getData(), (int) supported.getSize());
+    synth->getStateInformation (saved);
+    check (sameValues (valuesOf (*synth), valuesOf (*source)) && synth->getCurrentProgram() == 1 && saved != newer,
+           "loading a supported project resumes ordinary project saves");
 }
 
 void testFactoryPresetsAsPrograms()
@@ -459,6 +508,7 @@ void runPresetTests()
     testPresetNamesAreMadeSafe();
     testUserPresetList();
     testPresetSavedWithTheProject();
+    testNewerProjectIsPreserved();
     testFactoryPresetsAsPrograms();
     testUserPresetThenInitProgram();
     testSubBass();

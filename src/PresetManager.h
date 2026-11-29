@@ -34,7 +34,7 @@ public:
 
     // Your presets' names, in alphabetical order, from the files in the folder.
     juce::StringArray getUserPresetNames() const;
-    bool loadUserPreset (const juce::String& name);
+    juce::Result loadUserPreset (const juce::String& name);
 
     // Saves the current settings as a preset of this name, replacing any with the same name. A name
     // that can't be a file name (with "/" or ":", say) is made into one. Returns false if the name
@@ -54,7 +54,7 @@ public:
     // A preset as XML (the current settings), and setting every parameter from one. Applying fails,
     // changing nothing, if the XML isn't this plug-in's settings or is from a newer version of it.
     std::unique_ptr<juce::XmlElement> createPresetXml() const;
-    bool applyPresetXml (const juce::XmlElement& xml);
+    juce::Result applyPresetXml (const juce::XmlElement& xml);
 
 private:
     juce::AudioProcessorValueTreeState& parameters;

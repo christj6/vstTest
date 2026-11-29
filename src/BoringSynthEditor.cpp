@@ -68,6 +68,29 @@ constexpr int firstFactoryItemId = 1;
 constexpr int firstUserItemId = 1001;
 constexpr int noUserPresetsItemId = 1000;
 
+class PresetItemCallback final : public juce::PopupMenu::CustomCallback
+{
+public:
+    PresetItemCallback (juce::ComboBox& presetMenu, int itemId) : menu (&presetMenu), id (itemId) {}
+
+    bool menuItemTriggered() override
+    {
+        if (menu == nullptr)
+            return false;
+
+        // A popup choice is explicit even when the same item is already selected. Clear the
+        // selection silently so the ComboBox callback delivers the choice through onChange.
+        if (menu->getSelectedId() == id)
+            menu->setSelectedId (0, juce::dontSendNotification);
+
+        return true;
+    }
+
+private:
+    juce::Component::SafePointer<juce::ComboBox> menu;
+    int id;
+};
+
 } // namespace
 
 BoringSynthEditor::BoringSynthEditor (juce::AudioProcessor& processor, juce::AudioProcessorValueTreeState& state,
@@ -161,6 +184,14 @@ BoringSynthEditor::~BoringSynthEditor()
 //==============================================================================
 // Presets.
 
+void BoringSynthEditor::PresetMenu::addPresetItem (const juce::String& name, int id)
+{
+    juce::PopupMenu::Item item (name);
+    item.itemID = id;
+    item.customCallback = new PresetItemCallback (*this, id);
+    getRootMenu()->addItem (std::move (item));
+}
+
 // Lists the factory presets, then yours, and shows the current one.
 void BoringSynthEditor::refreshPresetMenu()
 {
@@ -168,7 +199,7 @@ void BoringSynthEditor::refreshPresetMenu()
     presetMenu.addSectionHeading ("Factory");
 
     for (int i = 0; i < presets.getNumFactoryPresets(); ++i)
-        presetMenu.addItem (presets.getFactoryPresetName (i), firstFactoryItemId + i);
+        presetMenu.addPresetItem (presets.getFactoryPresetName (i), firstFactoryItemId + i);
 
     presetMenu.addSectionHeading ("Your presets");
     userPresetNames = presets.getUserPresetNames();
@@ -180,8 +211,13 @@ void BoringSynthEditor::refreshPresetMenu()
     }
 
     for (int i = 0; i < userPresetNames.size(); ++i)
-        presetMenu.addItem (userPresetNames[i], firstUserItemId + i);
+        presetMenu.addPresetItem (userPresetNames[i], firstUserItemId + i);
 
+    showCurrentPreset();
+}
+
+void BoringSynthEditor::showCurrentPreset()
+{
     const auto current = presets.getCurrentPresetName();
 
     if (presets.getCurrentFactoryPreset() >= 0)
@@ -197,9 +233,27 @@ void BoringSynthEditor::presetChosen()
     const auto id = presetMenu.getSelectedId();
 
     if (id >= firstUserItemId)
-        presets.loadUserPreset (userPresetNames[id - firstUserItemId]);
-    else if (id >= firstFactoryItemId && id < noUserPresetsItemId)
+    {
+        const auto name = userPresetNames[id - firstUserItemId];
+
+        if (const auto result = presets.loadUserPreset (name); result.failed())
+        {
+            refreshPresetMenu();
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't load " + name,
+                                                    result.getErrorMessage(), {}, this);
+            return;
+        }
+    }
+    else if (juce::isPositiveAndBelow (id - firstFactoryItemId, presets.getNumFactoryPresets()))
+    {
         presets.loadFactoryPreset (id - firstFactoryItemId);
+    }
+    else
+    {
+        return;
+    }
+
+    getAudioProcessor()->updateHostDisplay (juce::AudioProcessor::ChangeDetails{}.withProgramChanged (true));
 }
 
 // Asks for a name (offering the current preset's, if it's one of yours), then saves.
@@ -246,7 +300,7 @@ void BoringSynthEditor::savePreset (const juce::String& name)
 // A preset or project loaded, which may have brought a wavetable of its own.
 void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    refreshPresetMenu();
+    showCurrentPreset();
 
     if (! isTimerRunning())
         showWavetableStatus();
