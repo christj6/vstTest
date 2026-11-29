@@ -32,6 +32,7 @@ public:
 
     void prepareToPlay (double sampleRate, int) override;
     void releaseResources() override {}
+    void reset() override;
 
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;

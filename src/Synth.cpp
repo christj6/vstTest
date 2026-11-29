@@ -1,6 +1,7 @@
 #include "Synth.h"
 
 #include "Parameters.h"
+#include "SynthVoice.h"
 
 namespace boringsynth
 {
@@ -20,6 +21,7 @@ constexpr double lfoShapeCrossfadeSeconds = 0.01;
 // MIDI controller numbers.
 constexpr int modWheelController = 1;
 constexpr int resetAllControllers = 121;
+constexpr int pitchWheelCentre = 8192;
 
 // How far, as a fraction of its cycle, a synced LFO may drift from the song's position before it's
 // moved back (with a fade). It never drifts that far in ordinary playback, so only loops, jumps and
@@ -125,14 +127,55 @@ void Synth::noteOn (int midiChannel, int midiNoteNumber, float velocity)
     Synthesiser::noteOn (midiChannel, midiNoteNumber, velocity);
 }
 
+void Synth::allNotesOff (int midiChannel, bool allowTailOff)
+{
+    if (midiChannel <= 0)
+    {
+        Synthesiser::allNotesOff (midiChannel, allowTailOff);
+        return;
+    }
+
+    const juce::ScopedLock sl (lock);
+
+    // JUCE routes both CC 120 and CC 123 here. Release the keys on this channel so its pedal-up
+    // releases every note on it through its envelope, including notes the pedal was holding.
+    for (auto* voice : voices)
+    {
+        if (voice->isPlayingChannel (midiChannel))
+        {
+            voice->setKeyDown (false);
+
+            if (! allowTailOff)
+                stopVoice (voice, 1.0f, false);
+        }
+    }
+
+    handleSustainPedal (midiChannel, false);
+}
+
+void Synth::resetVoices()
+{
+    const juce::ScopedLock sl (lock);
+
+    for (auto* voice : voices)
+        static_cast<SynthVoice*> (voice)->reset();
+
+    for (int channel = 1; channel <= 16; ++channel)
+        handleSustainPedal (channel, false);
+}
+
 void Synth::handleController (int midiChannel, int controllerNumber, int controllerValue)
 {
-    // MIDI's mod wheel, controller 1 (its fine-resolution half, controller 33, is ignored), and
-    // "reset all controllers", 121, which puts it back down.
+    // MIDI's mod wheel, controller 1. Its fine-resolution half, controller 33, is ignored.
     if (controllerNumber == modWheelController)
         modWheel = (float) controllerValue / 127.0f;
     else if (controllerNumber == resetAllControllers)
+    {
         modWheel = 0.0f;
+        handleSustainPedal (midiChannel, false);
+        lastPitchWheelValues[midiChannel - 1] = pitchWheelCentre;
+        handlePitchWheel (midiChannel, pitchWheelCentre);
+    }
 
     Synthesiser::handleController (midiChannel, controllerNumber, controllerValue);
 }
@@ -152,7 +195,9 @@ void Synth::setTransport (const Transport& transport)
         return;
 
     constexpr auto twoPi = juce::MathConstants<double>::twoPi;
-    const auto cycles = *transport.songPositionQuarterNotes / getSyncedCycleQuarterNotes();
+    // At high tempos the 50 Hz cap makes each cycle span more of the song's quarter notes.
+    const auto cycleQuarterNotes = std::max (getSyncedCycleQuarterNotes(), tempoBpm / 60.0 / maxSyncedLfoRateHz);
+    const auto cycles = *transport.songPositionQuarterNotes / cycleQuarterNotes;
     const auto songPhase = twoPi * (cycles - std::floor (cycles));
     const auto drift = std::remainder (songPhase - lfo.getPhase(), twoPi) / twoPi;
 

@@ -397,6 +397,12 @@ void SynthVoice::setCurrentPlaybackSampleRate (double newRate)
     SynthesiserVoice::setCurrentPlaybackSampleRate (newRate);
 }
 
+void SynthVoice::reset()
+{
+    endNote();
+    fadingNotes = {};
+}
+
 double SynthVoice::getBendRatio() const
 {
     return std::exp2 (bendPosition * parameters.pitchBendRange.load() / 12.0);

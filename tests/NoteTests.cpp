@@ -121,6 +121,31 @@ void testSustainPedalIsPerChannel()
     check (lastNonZeroIndex (output) <= endWithoutPedal, "a sustain pedal on another MIDI channel doesn't hold the note");
 }
 
+void testChannelModeMessagesLiftOnlyTheirPedal()
+{
+    for (const auto message : { 121, 123, 120 })
+    {
+        const auto output = render ({ .numSamples = 12000,
+                                      .events = { { 0, controller (sustainPedal, 127) },
+                                                  { 0, controller (sustainPedal, 127, 2) },
+                                                  { 1, noteOn (69) },
+                                                  { keyUp, noteOff (69) },
+                                                  { 6000, controller (message, 0) },
+                                                  { 7200, noteOn (69) },
+                                                  { 7400, noteOff (69) },
+                                                  { 8400, juce::MidiMessage::noteOn (2, 69, (juce::uint8) 100) },
+                                                  { 8600, juce::MidiMessage::noteOff (2, 69) },
+                                                  { 10800, controller (sustainPedal, 0, 2) } } });
+        std::printf ("      MIDI CC %d:\n", message);
+        check (peakBetween (output, endWithoutPedal, 6000) > 0.09f && peakBetween (output, 6256, 7200) == 0.0f,
+               "the addressed channel releases its pedal-held note");
+        check (peakBetween (output, 7200, 7400) > 0.09f && peakBetween (output, 7656, 8400) == 0.0f,
+               "the addressed channel's next note plays with its pedal up");
+        check (peakBetween (output, 8856, 10800) > 0.09f && peakBetween (output, 11056, 12000) == 0.0f,
+               "the other channel still sustains until its own pedal comes up");
+    }
+}
+
 void testSostenutoPedalIgnored()
 {
     const auto output = render ({ .numSamples = 9600,
@@ -196,6 +221,41 @@ std::vector<TimedMessage> sixteenMiddleCs (int firstChannel = 1)
 }
 
 const ProcessorSetUp quieter = [] (juce::AudioProcessor& p) { setParameter (p, "volume", -12.0f); };
+
+void testHostResetSilencesVoices()
+{
+    constexpr int resetSample = 4096;
+    constexpr int nextNote = 4608;
+    auto renderAcrossReset = [] (const std::vector<TimedMessage>& events)
+    {
+        return render ({ .numSamples = 6144, .events = events, .setUp = quieter,
+                         .beforeEachBlock = [] (juce::AudioProcessor& processor, int blockStart)
+                         {
+                             if (blockStart == resetSample)
+                                 processor.reset();
+                         } });
+    };
+
+    const auto held = renderAcrossReset (heldNote);
+    check (peakBetween (held, 0, resetSample) > 0.0f && peakBetween (held, resetSample, 6144) == 0.0f,
+           "a host reset immediately silences a held key");
+
+    const auto sustained = renderAcrossReset ({ { 0, controller (sustainPedal, 127, 16) },
+                                                { 0, juce::MidiMessage::noteOn (16, 69, (juce::uint8) 100) },
+                                                { 1000, juce::MidiMessage::noteOff (16, 69) },
+                                                { nextNote, juce::MidiMessage::noteOn (16, 69, (juce::uint8) 100) },
+                                                { 5120, juce::MidiMessage::noteOff (16, 69) } });
+    check (peakBetween (sustained, 1240, resetSample) > 0.0f && peakBetween (sustained, resetSample, nextNote) == 0.0f,
+           "a host reset immediately silences a pedal-held note");
+    check (peakBetween (sustained, nextNote, 5120) > 0.0f && peakBetween (sustained, 5376, 6144) == 0.0f,
+           "new notes play and release with the pedal up after a host reset");
+
+    auto events = sixteenMiddleCs();
+    events.push_back ({ resetSample - 16, noteOn (64) });
+    const auto stolen = renderAcrossReset (events);
+    check (peakBetween (stolen, resetSample - 16, resetSample) > 0.0f && peakBetween (stolen, resetSample, 6144) == 0.0f,
+           "a host reset immediately silences the fading note on a stolen voice");
+}
 
 std::vector<float> renderWithSteal()
 {
@@ -382,9 +442,11 @@ void runNoteTests()
     testSustainPedalAfterRelease();
     testSustainPedalThreshold();
     testSustainPedalIsPerChannel();
+    testChannelModeMessagesLiftOnlyTheirPedal();
     testSostenutoPedalIgnored();
     testNoteTiming();
     testBlockSizeIndependence();
+    testHostResetSilencesVoices();
     testVoiceStealDoesNotClick();
     testStolenNoteFadesOut();
     testVoiceStolenTwiceKeepsBothFades();

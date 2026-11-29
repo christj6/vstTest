@@ -82,6 +82,9 @@ public:
     void renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, int numSamples) override;
     void setCurrentPlaybackSampleRate (double newRate) override;
 
+    // Drops the current note and any stolen notes still fading on this voice.
+    void reset();
+
     // Where in a wavetable's frames the note last read, from 0 to 1, its envelope and the LFO included.
     float getLastPosition() const noexcept { return lastPosition; }
 

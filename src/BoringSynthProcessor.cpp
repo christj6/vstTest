@@ -111,6 +111,13 @@ void BoringSynthProcessor::prepareToPlay (double sampleRate, int)
     volumeGain.setCurrentAndTargetValue (getVolumeGain());
 }
 
+void BoringSynthProcessor::reset()
+{
+    const juce::ScopedLock sl (getCallbackLock());
+    synth.resetVoices();
+    playedPosition.store (-1.0f);
+}
+
 juce::AudioProcessorEditor* BoringSynthProcessor::createEditor()
 {
     return new BoringSynthEditor (*this, parameters, presets, editorScale, *waveformTables, wavetableImporter, playedPosition);

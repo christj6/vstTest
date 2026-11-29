@@ -211,6 +211,28 @@ void testBendAboveNyquist()
     check (peakBetween (output, 17000, 32000) > 0.09f, "it plays again when bent back below Nyquist");
 }
 
+void testResetAllControllersCentresPitchBend()
+{
+    constexpr int resetSample = 4800;
+    const auto output = render ({ .numSamples = 24000,
+                                  .events = { { 0, pitchWheel (16383) },
+                                              { 0, juce::MidiMessage::pitchWheel (2, 16383) },
+                                              { 0, noteOn (69) },
+                                              { resetSample, controller (121, 0) },
+                                              { 9600, noteOff (69) },
+                                              { 10000, noteOn (69) },
+                                              { 14800, noteOff (69) },
+                                              { 15200, juce::MidiMessage::noteOn (2, 69, (juce::uint8) 100) } } });
+    const auto before = frequencyBetween (output, 0, resetSample, testSampleRate);
+    const auto heldAfter = frequencyBetween (output, resetSample + 480, 9600, testSampleRate);
+    const auto newAfter = frequencyBetween (output, 10000, 14800, testSampleRate);
+    const auto otherChannel = frequencyBetween (output, 15200, 24000, testSampleRate);
+    check (std::abs (before - 493.88) < 0.05 && std::abs (heldAfter - 440.0) < 0.05,
+           "Reset All Controllers centres a held note's pitch bend");
+    check (std::abs (newAfter - 440.0) < 0.05, "new notes start with pitch bend centred after Reset All Controllers");
+    check (std::abs (otherChannel - 493.88) < 0.05, "Reset All Controllers leaves pitch bend on the other channel");
+}
+
 
 } // namespace
 
@@ -231,6 +253,7 @@ void runControlTests()
     testBendBeforeNoteStartsBent();
     testBendGlides();
     testBendAboveNyquist();
+    testResetAllControllersCentresPitchBend();
 }
 
 } // namespace testing

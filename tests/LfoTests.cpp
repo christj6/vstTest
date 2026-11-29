@@ -839,6 +839,18 @@ void testVeryFastSyncIsCapped()
     const auto at375 = render ({ .events = heldNote, .setUp = setUp, .transport = hostStopped (375.0) });
     const auto at600 = render ({ .events = heldNote, .setUp = setUp, .transport = hostStopped (600.0) });
     check (at375 == at600, "a synced LFO runs no faster than 50 Hz, whatever the tempo");
+
+    auto renderPlaying = [&] (double bpm, int blockSize)
+    {
+        // Start 3 ms into the song so the LFO needs to follow a nonzero phase at both tempos.
+        return render ({ .blockSize = blockSize, .numSamples = 8000, .events = heldNote, .setUp = setUp,
+                         .transport = hostPlaying (bpm, 0.003 * bpm / 60.0) });
+    };
+    const auto playingAtLimit = renderPlaying (375.0, 512);
+    check (largestDifference (playingAtLimit, renderPlaying (600.0, 7)) < 1.0e-6
+               && largestDifference (playingAtLimit, renderPlaying (600.0, 512)) < 1.0e-6
+               && largestDifference (playingAtLimit, renderPlaying (600.0, 2048)) < 1.0e-6,
+           "a synced LFO follows the song at the capped 50 Hz rate across block sizes");
 }
 
 //==============================================================================

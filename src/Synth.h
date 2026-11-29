@@ -86,8 +86,12 @@ public:
 
     void setCurrentPlaybackSampleRate (double newRate) override;
     void noteOn (int midiChannel, int midiNoteNumber, float velocity) override;
+    void allNotesOff (int midiChannel, bool allowTailOff) override;
     void handleController (int midiChannel, int controllerNumber, int controllerValue) override;
     void handleSostenutoPedal (int, bool) override {}
+
+    // Silences all voices and clears sustain on every channel when the host resets the plug-in.
+    void resetVoices();
 
     // Called at the start of every block, before it's rendered, with what the host says about its
     // transport: a synced LFO follows its tempo and, while it plays, its song position.
