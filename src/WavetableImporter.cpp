@@ -97,11 +97,16 @@ WavetableImporter::~WavetableImporter()
     stopThread (30000);
 }
 
-void WavetableImporter::import (const juce::File& file)
+WavetableImporter::RequestId WavetableImporter::import (const juce::File& file)
 {
+    RequestId request;
+
     {
         const juce::ScopedLock sl (lock);
-        pendingFile = file;
+        request = ++latestRequest;
+        pendingImport = ImportRequest { file, request };
+        status.error.clear();
+        status.loadingFileName = file.getFileName();
         busy = true;
     }
 
@@ -109,6 +114,30 @@ void WavetableImporter::import (const juce::File& file)
         startThread();
 
     notify();
+    sendChangeMessage();
+    return request;
+}
+
+void WavetableImporter::cancelImport()
+{
+    bool wasLoading;
+
+    {
+        const juce::ScopedLock sl (lock);
+        ++latestRequest;
+        pendingImport.reset();
+        wasLoading = status.loadingFileName.isNotEmpty();
+        status.loadingFileName.clear();
+    }
+
+    if (wasLoading)
+        sendChangeMessage();
+}
+
+bool WavetableImporter::didImportSucceed (RequestId request) const
+{
+    const juce::ScopedLock sl (lock);
+    return request != 0 && request == latestRequest && request == successfulRequest;
 }
 
 WavetableImporter::Status WavetableImporter::getStatus() const
@@ -150,15 +179,15 @@ void WavetableImporter::run()
 {
     while (! threadShouldExit())
     {
-        juce::File file;
+        std::optional<ImportRequest> request;
 
         {
             const juce::ScopedLock sl (lock);
-            std::swap (file, pendingFile);
+            std::swap (request, pendingImport);
         }
 
-        if (file != juce::File())
-            loadFile (file);
+        if (request.has_value())
+            loadFile (*request);
 
         freeUnusedTables();
 
@@ -166,7 +195,7 @@ void WavetableImporter::run()
         {
             const juce::ScopedLock sl (lock);
 
-            if (pendingFile == juce::File())
+            if (! pendingImport.has_value())
                 busy = false;
 
             return tables.size() > 1;
@@ -176,33 +205,62 @@ void WavetableImporter::run()
     }
 }
 
-void WavetableImporter::loadFile (const juce::File& file)
+void WavetableImporter::loadFile (const ImportRequest& request)
 {
-    auto read = readCycles (file);
+    const auto fileName = request.file.getFileName();
+    auto read = readCycles (request.file);
 
     if (read.frames.empty())
     {
-        const juce::ScopedLock sl (lock);
-        status.error = file.getFileName() + ": " + read.error;
+        {
+            const juce::ScopedLock sl (lock);
+
+            if (request.id != latestRequest)
+                return;
+
+            status.error = fileName + ": " + read.error;
+            status.loadingFileName.clear();
+        }
+
+        sendChangeMessage();
         return;
     }
 
-    publish (std::move (read.frames), { file.getFileName(), {} });
+    publish (std::move (read.frames), { fileName, {} }, request.id);
 }
 
-void WavetableImporter::publish (std::vector<std::vector<float>> frames, const Status& newStatus)
+void WavetableImporter::publish (std::vector<std::vector<float>> frames, const Status& newStatus, RequestId request)
 {
     // One at a time, so tables are numbered, and reach the audio thread, in the order they're made: a file
     // can finish loading on the thread as a project loads on the message thread.
     const juce::ScopedLock oneAtATime (publishLock);
+
+    {
+        const juce::ScopedLock sl (lock);
+
+        if (request != 0 && request != latestRequest)
+            return;
+    }
 
     // Built before the other lock, as it takes a while, and the window reads under that one.
     ImportedTable::Ptr newest = new ImportedTable (std::move (frames), newStatus.fileName, generation.load() + 1);
 
     {
         const juce::ScopedLock sl (lock);
+
+        if (request != 0 && request != latestRequest)
+            return;
+
         tables.push_back (newest);
-        status = newStatus;
+        status.fileName = newStatus.fileName;
+        status.error = newStatus.error;
+
+        if (request != 0)
+        {
+            successfulRequest = request;
+            status.loadingFileName.clear();
+        }
+
         generation = newest->getGeneration();
         waiting.store (newest.get());
     }
@@ -212,6 +270,7 @@ void WavetableImporter::publish (std::vector<std::vector<float>> frames, const S
         startThread();
 
     notify();
+    sendChangeMessage();
 }
 
 void WavetableImporter::clear()
@@ -272,12 +331,18 @@ void WavetableImporter::readFrom (const juce::ValueTree& state, IfNoneSaved ifNo
 
     if (! decoded || numFrames < 1 || numFrames > maxFrames || data.getSize() != (size_t) numFrames * WaveTable::size * sizeof (juce::uint32))
     {
+        const auto error = name + ": the wavetable saved here couldn't be read";
+
         if (getTable() != nullptr)
-            publish ({}, { {}, name + ": the wavetable saved here couldn't be read" });
+            publish ({}, { {}, error });
         else
         {
-            const juce::ScopedLock sl (lock);
-            status = { {}, name + ": the wavetable saved here couldn't be read" };
+            {
+                const juce::ScopedLock sl (lock);
+                status.error = error;
+            }
+
+            sendChangeMessage();
         }
 
         return;

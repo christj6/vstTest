@@ -13,6 +13,8 @@
 namespace boringsynth
 {
 
+class BoringSynthProcessor;
+
 // The plug-in's window: a preset bar along the top (a menu of the factory presets and yours, and a
 // Save button), then every parameter as one of JUCE's standard controls, in labelled groups (Global,
 // Oscillator, Amp Envelope, Position Envelope, Filter Envelope, Filter, LFO). Knobs for numbers, showing the parameter's
@@ -30,8 +32,7 @@ namespace boringsynth
 // "presetMenu", the Save button's "savePreset", the picture's "wavetableDisplay", the Load wavetable
 // button's "loadWavetable", and the text beside it "wavetableStatus".
 class BoringSynthEditor  : public juce::AudioProcessorEditor,
-                           private juce::ChangeListener,
-                           private juce::Timer
+                           private juce::ChangeListener
 {
 public:
     // How big the window can be drawn, as a share of its normal size.
@@ -41,7 +42,7 @@ public:
     // parameters, presets, scale, tables, importer and playedPosition belong to the processor, or outlive
     // it; all must outlive the editor, as JUCE ensures for a processor's editor. The window opens at scale,
     // and keeps it up to date when resized. See WavetableDisplay for the last three.
-    BoringSynthEditor (juce::AudioProcessor& processor, juce::AudioProcessorValueTreeState& parameters,
+    BoringSynthEditor (BoringSynthProcessor& processor, juce::AudioProcessorValueTreeState& parameters,
                        PresetManager& presets, std::atomic<float>& scale, const WaveformTables& tables,
                        WavetableImporter& importer, const std::atomic<float>& playedPosition);
     ~BoringSynthEditor() override;
@@ -111,7 +112,6 @@ private:
     juce::TextButton loadWavetableButton { "Load wavetable..." };
     juce::Label wavetableStatus;
     std::unique_ptr<juce::FileChooser> wavetableChooser;
-    int generationWhenLoading = 0; // the importer's, to tell whether a load has worked
 
     // The window's size at 100 %. Everything is laid out at this size, then drawn scaled to the window.
     int normalWidth = 0;
@@ -121,7 +121,7 @@ private:
     // sets the LFO's speed at a time.
     std::unique_ptr<juce::ParameterAttachment> syncAttachment;
 
-    // Greys out Position and its envelope unless the waveform is a wavetable: they do nothing to the others.
+    // Updates Position and its envelope when Waveform changes.
     std::unique_ptr<juce::ParameterAttachment> waveformAttachment;
 
     Control& addControl (const char* parameterId, const char* labelText);
@@ -142,7 +142,7 @@ private:
 
     void chooseWavetable();
     void showWavetableStatus();
-    void timerCallback() override; // while a wavetable loads
+    void showPositionControls (int waveform);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BoringSynthEditor)
 };

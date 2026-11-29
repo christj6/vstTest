@@ -818,6 +818,106 @@ void testWindowShowsTheReopenedTable()
 }
 
 //==============================================================================
+void closeEditor (juce::AudioProcessor& processor)
+{
+    if (auto* editor = processor.getActiveEditor())
+    {
+        processor.editorBeingDeleted (editor);
+        delete editor;
+    }
+}
+
+void dispatchImportTimer()
+{
+    struct Deadline final : juce::Timer
+    {
+        void timerCallback() override { fired = true; stopTimer(); }
+        bool fired = false;
+    } deadline;
+
+    // Wait for a timer due after the 10 Hz import timer without running the host's message loop.
+    deadline.startTimer (150);
+
+    for (int waited = 0; waited < 3000 && ! deadline.fired; waited += 10)
+    {
+        juce::Thread::sleep (10);
+        juce::Timer::callPendingTimersSynchronously();
+    }
+
+    if (! deadline.fired)
+        check (false, "the test dispatched the import completion timer");
+}
+
+void testImportFinishesAfterEditorCloses()
+{
+    std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
+    const WavFile file ({ makeFrame (thirdHarmonicShape) });
+    auto& editor = dynamic_cast<boringsynth::BoringSynthEditor&> (*processor->createEditorAndMakeActive());
+    editor.loadWavetable (file.file());
+    closeEditor (*processor);
+    waitForImport (asSynth (*processor).getWavetableImporter());
+    dispatchImportTimer();
+    check (processor->getActiveEditor() == nullptr && getParameter (*processor, "waveform") == (float) imported,
+           "a successful import switches to Imported after the editor closes");
+}
+
+void testPresetsSupersedeAnImport()
+{
+    std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
+    auto& synth = asSynth (*processor);
+    auto& presets = synth.getPresetManager();
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("BoringSynth import cancellation-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+    presets.setUserPresetFolder (folder);
+    setParameter (*processor, "waveform", (float) boringsynth::squareWaveform);
+    const auto saved = presets.saveUserPreset ("Square");
+    const WavFile file ({ makeFrame (thirdHarmonicShape) });
+    auto& editor = dynamic_cast<boringsynth::BoringSynthEditor&> (*processor->createEditorAndMakeActive());
+
+    // The file finishes, but the message thread hasn't selected Imported yet.
+    editor.loadWavetable (file.file());
+    waitForImport (synth.getWavetableImporter());
+    presets.loadFactoryPreset (0);
+    dispatchImportTimer();
+    check (getParameter (*processor, "waveform") == (float) boringsynth::sineWaveform,
+           "a factory preset supersedes the pending switch to Imported");
+
+    editor.loadWavetable (file.file());
+    waitForImport (synth.getWavetableImporter());
+    const auto loaded = presets.loadUserPreset ("Square");
+    dispatchImportTimer();
+    check (saved && loaded && getParameter (*processor, "waveform") == (float) boringsynth::squareWaveform,
+           "a user preset supersedes the pending switch to Imported");
+
+    closeEditor (*processor);
+    folder.deleteRecursively();
+}
+
+void testProjectSupersedesAnImport()
+{
+    std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
+    auto& importer = asSynth (*processor).getWavetableImporter();
+    setParameter (*processor, "waveform", (float) boringsynth::sawWaveform);
+    juce::MemoryBlock project;
+    processor->getStateInformation (project);
+
+    const auto frame = makeFrame (sineShape);
+    const WavFile file ({ joined (std::vector<std::vector<float>> (WavetableImporter::maxFrames, frame)) });
+    auto& editor = dynamic_cast<boringsynth::BoringSynthEditor&> (*processor->createEditorAndMakeActive());
+    editor.loadWavetable (file.file());
+    processor->setStateInformation (project.getData(), (int) project.getSize());
+    waitForImport (importer);
+    dispatchImportTimer();
+
+    juce::MemoryBlock resaved;
+    processor->getStateInformation (resaved);
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (resaved.getData(), (int) resaved.getSize());
+    check (getParameter (*processor, "waveform") == (float) boringsynth::sawWaveform && importer.getTable() == nullptr
+               && xml != nullptr && xml->getChildByName (WavetableImporter::stateChildId) == nullptr,
+           "restoring a project during an import preserves its waveform and lack of a table on save");
+    closeEditor (*processor);
+}
+
 void testLoadingFromTheWindow()
 {
     std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
@@ -836,15 +936,26 @@ void testLoadingFromTheWindow()
 
     if (button != nullptr && status != nullptr && display != nullptr)
     {
+        const auto positionControlsAre = [&] (bool enabled)
+        {
+            for (const auto* id : { "wavetablePosition", "positionAttack", "positionDecay", "positionSustain",
+                                   "positionRelease", "positionEnvAmount" })
+                if (auto* control = findDescendant (*editor, id); control == nullptr || control->isEnabled() != enabled)
+                    return false;
+
+            return true;
+        };
+
+        setParameter (*processor, "waveform", (float) imported);
+        check (positionControlsAre (false), "Imported with no table disables Position and its envelope controls");
+        setParameter (*processor, "waveform", (float) boringsynth::sineWaveform);
+
         const auto waitForTheWindow = [&]
         {
-            waitForImport (asSynth (*processor).getWavetableImporter());
-
-            for (int waited = 0; waited < 3000 && status->getText().startsWith ("Loading"); waited += 10)
-            {
-                juce::Thread::sleep (10);
-                juce::Timer::callPendingTimersSynchronously();
-            }
+            auto& importer = asSynth (*processor).getWavetableImporter();
+            waitForImport (importer);
+            importer.dispatchPendingMessages();
+            dispatchImportTimer();
         };
 
         // A file that won't load says why, and stays on the waveform it was on.
@@ -862,6 +973,7 @@ void testLoadingFromTheWindow()
         waitForTheWindow();
         check (status->getText() == file.file().getFileName(), "a file that loads is named");
         check (getParameter (*processor, "waveform") == (float) imported, "and the waveform switches to Imported");
+        check (positionControlsAre (false), "a one-frame imported table disables Position and its envelope controls");
 
         // And the picture draws it: a third harmonic, so low a quarter of the way across, where a sine,
         // which it would be without the table, is high.
@@ -877,22 +989,20 @@ void testLoadingFromTheWindow()
         check (display->getShownWaveform() == imported && curveRow > image.getHeight() / 2, "the picture shows the loaded table");
 
         // A window opened later says what's loaded.
-        if (auto* open = processor->getActiveEditor())
-        {
-            processor->editorBeingDeleted (open);
-            delete open;
-        }
+        closeEditor (*processor);
 
         editor = dynamic_cast<boringsynth::BoringSynthEditor*> (processor->createEditorAndMakeActive());
         auto* reopenedStatus = dynamic_cast<juce::Label*> (findDescendant (*editor, "wavetableStatus"));
         check (reopenedStatus != nullptr && reopenedStatus->getText() == file.file().getFileName(), "a window opened later names the file loaded");
+
+        const WavFile multiFrame ({ joined ({ makeFrame (sineShape), makeFrame (thirdHarmonicShape) }) });
+        editor->loadWavetable (multiFrame.file());
+        // Get the new control state with Imported already selected and the table replaced in place.
+        waitForTheWindow();
+        check (positionControlsAre (true), "a multi-frame replacement enables Position and its envelope controls");
     }
 
-    if (auto* open = processor->getActiveEditor())
-    {
-        processor->editorBeingDeleted (open);
-        delete open;
-    }
+    closeEditor (*processor);
 }
 
 } // namespace
@@ -920,6 +1030,9 @@ void runImportTests()
     testSavedInPresets();
     testLargestTableSaved();
     testWindowShowsTheReopenedTable();
+    testImportFinishesAfterEditorCloses();
+    testPresetsSupersedeAnImport();
+    testProjectSupersedesAnImport();
     testLoadingFromTheWindow();
 }
 

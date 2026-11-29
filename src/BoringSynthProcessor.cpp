@@ -10,6 +10,7 @@ namespace
 {
 
 constexpr int numVoices = 16;
+constexpr int importChecksPerSecond = 10;
 
 // How long a volume change takes to glide to its new value. Jumping instantly makes fast knob
 // moves crackle ("zipper noise").
@@ -99,6 +100,39 @@ BoringSynthProcessor::BoringSynthProcessor()
     // By default the synth handles MIDI events up to 31 samples early to avoid tiny
     // render chunks. Rendering in chunks of any size keeps note timing sample-accurate.
     synth.setMinimumRenderingSubdivisionSize (1);
+}
+
+BoringSynthProcessor::~BoringSynthProcessor()
+{
+    const juce::ScopedLock sl (wavetableSelectionLock);
+    stopTimer();
+}
+
+void BoringSynthProcessor::loadWavetable (const juce::File& file)
+{
+    const juce::ScopedLock sl (wavetableSelectionLock);
+    importToSelect = wavetableImporter.import (file);
+    startTimerHz (importChecksPerSecond);
+}
+
+void BoringSynthProcessor::timerCallback()
+{
+    const juce::ScopedTryLock sl (wavetableSelectionLock);
+
+    if (! sl.isLocked() || wavetableImporter.isBusy())
+        return;
+
+    stopTimer();
+
+    if (wavetableImporter.didImportSucceed (importToSelect))
+    {
+        if (auto* parameter = parameters.getParameter (waveformId))
+        {
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) importedWaveform));
+            parameter->endChangeGesture();
+        }
+    }
 }
 
 void BoringSynthProcessor::prepareToPlay (double sampleRate, int)
@@ -245,6 +279,8 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     if (isNewer)
         return;
 
+    const juce::ScopedLock sl (wavetableSelectionLock);
+    wavetableImporter.cancelImport();
     auto state = juce::ValueTree::fromXml (*xml);
 
     // Its imported wavetable first, so it's ready when Waveform turns to it. It isn't a parameter, so it

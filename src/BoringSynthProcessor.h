@@ -25,10 +25,12 @@ namespace boringsynth
 
 class SynthVoice;
 
-class BoringSynthProcessor  : public juce::AudioProcessor
+class BoringSynthProcessor  : public juce::AudioProcessor,
+                              private juce::Timer
 {
 public:
     BoringSynthProcessor();
+    ~BoringSynthProcessor() override;
 
     void prepareToPlay (double sampleRate, int) override;
     void releaseResources() override {}
@@ -70,13 +72,19 @@ public:
 
     WavetableImporter& getWavetableImporter() noexcept { return wavetableImporter; }
 
+    // Starts a file import from the message thread and selects Imported when it succeeds.
+    void loadWavetable (const juce::File& file);
+
 private:
     // Declared before the synth, so they outlive the voices that read them. Shared with every other
     // copy of the plug-in, as building them takes a while and they never change.
     juce::SharedResourcePointer<WaveformTables> waveformTables;
     WavetableImporter wavetableImporter;
+    // Serialises preset and project choices with file import selection outside processBlock.
+    juce::CriticalSection wavetableSelectionLock;
+    WavetableImporter::RequestId importToSelect = 0;
     juce::AudioProcessorValueTreeState parameters { *this, nullptr, stateTag, createParameterLayout() };
-    PresetManager presets { parameters, wavetableImporter, PresetManager::getDefaultUserPresetFolder() };
+    PresetManager presets { parameters, wavetableImporter, wavetableSelectionLock, PresetManager::getDefaultUserPresetFolder() };
     std::atomic<float>* volumeDb = parameters.getRawParameterValue (volumeId);
     std::atomic<float>* velocitySensitivity = parameters.getRawParameterValue (velocitySensitivityId);
     std::atomic<float>* pitchBendRange = parameters.getRawParameterValue (pitchBendRangeId);
@@ -142,6 +150,7 @@ private:
     float getVolumeGain() const;
     int getUserPresetProgram() const;
     void publishVoiceState() noexcept;
+    void timerCallback() override;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BoringSynthProcessor)
 };

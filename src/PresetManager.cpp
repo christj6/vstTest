@@ -38,9 +38,11 @@ void setEveryParameter (juce::AudioProcessor& processor, ValueFor valueFor)
 
 } // namespace
 
-PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state, WavetableImporter& importer, const juce::File& folder)
+PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state, WavetableImporter& importer,
+                              juce::CriticalSection& selectionLock, const juce::File& folder)
     : parameters (state),
       wavetableImporter (importer),
+      wavetableSelectionLock (selectionLock),
       userPresetFolder (folder),
       currentName (getFactoryPresets().front().name)
 {
@@ -71,6 +73,8 @@ void PresetManager::loadFactoryPreset (int index)
     if (! juce::isPositiveAndBelow (index, getNumFactoryPresets()))
         return;
 
+    const juce::ScopedLock sl (wavetableSelectionLock);
+    wavetableImporter.cancelImport();
     const auto& preset = getFactoryPresets()[(size_t) index];
 
     setEveryParameter (parameters.processor, [&preset] (const juce::RangedAudioParameter& parameter) -> std::optional<float>
@@ -114,6 +118,8 @@ juce::Result PresetManager::loadUserPreset (const juce::String& name)
 
     if (xml == nullptr)
         return juce::Result::fail ("The preset file contains invalid XML.");
+
+    const juce::ScopedLock sl (wavetableSelectionLock);
 
     if (const auto result = applyPresetXml (*xml); result.failed())
         return result;
@@ -174,6 +180,8 @@ juce::Result PresetManager::applyPresetXml (const juce::XmlElement& xml)
 
     if (xml.getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
         return juce::Result::fail ("This preset requires a newer version of BoringSynth.");
+
+    wavetableImporter.cancelImport();
 
     // Its imported wavetable first, if it has one, so it's ready when Waveform turns to it.
     if (const auto* saved = xml.getChildByName (WavetableImporter::stateChildId))

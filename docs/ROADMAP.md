@@ -30,13 +30,13 @@ Planned as steps 34a–34e, below. Each is ticked off here when its step is done
 
 ### Wavetables and presets
 
-- [ ] **Finish wavetable loads when the editor is closed.** Start an import on Init and close the window before its next timer tick. The table loads, but Sine stays selected on reopening. Check that a successful import selects Imported even after the original editor is gone. [Editor import completion](../src/BoringSynthEditor.cpp#L269)
-- [ ] **Let the most recent preset or project choice win.** Start an import, then choose Init before the completion callback. The preset still says Init while the older request switches its waveform to Imported. Also test restoring a project with no imported table during a load. Saving that project again should preserve its choice of waveform and table. [Editor callback](../src/BoringSynthEditor.cpp#L277) · [Project table restore](../src/WavetableImporter.cpp#L253)
+- [x] **Finish wavetable loads when the editor is closed.** The processor selects Imported after a successful file import, even if the editor has closed. [Import completion](../src/BoringSynthProcessor.cpp#L118)
+- [x] **Let the most recent preset or project choice win.** Loading either supersedes an earlier file request and its pending waveform switch. A project restored without a table still saves without one. [Import cancellation](../src/WavetableImporter.cpp#L121)
 - [x] **Reload a preset chosen again in the plug-in menu.** Choosing the same factory or user preset reloads its saved settings. Hosts can repeat their current program to keep the live settings. [Preset menu](../src/BoringSynthEditor.cpp#L185)
 - [x] **Show which preset actually loaded.** A failed load explains the error and restores the active preset in the menu. [Preset selection](../src/BoringSynthEditor.cpp#L231)
 - [x] **Notify the DAW when the editor changes programs.** Choosing a factory or user preset in the menu sends a program-change notification after it loads. [Preset selection](../src/BoringSynthEditor.cpp#L231)
 - [x] **Protect projects saved in a newer state format.** An unsupported project leaves the current settings intact and is returned byte for byte on save until a supported project loads. [Project restore](../src/BoringSynthProcessor.cpp#L225)
-- [ ] **Disable Position controls for single-frame imports.** Select Imported with no file loaded, or load one 2,048-sample cycle. Position and its five envelope controls remain enabled even though none can change the sound. Check that replacing the table with a multi-frame file enables them again. [Waveform controls](../src/BoringSynthEditor.cpp#L140)
+- [x] **Disable Position controls for single-frame imports.** Imported enables Position and its envelope controls once its table has several frames. [Waveform controls](../src/BoringSynthEditor.cpp#L336)
 
 ### Playback and MIDI
 

@@ -6,7 +6,9 @@
 #include <juce_data_structures/juce_data_structures.h>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace boringsynth
@@ -53,7 +55,8 @@ private:
 // frames. Anything else up to 8192 samples is one cycle, resampled to 2048 samples. Each frame has its DC
 // offset removed and is scaled to the sine's RMS, unless that would take its peak past 3 times the
 // sine's. A silent frame stays silent.
-class WavetableImporter  : private juce::Thread
+class WavetableImporter  : public juce::ChangeBroadcaster,
+                           private juce::Thread
 {
 public:
     static constexpr int maxFrames = 256;
@@ -62,8 +65,12 @@ public:
     WavetableImporter();
     ~WavetableImporter() override;
 
-    // Starts loading a file. The latest wins, if one's already waiting. Not on the audio thread.
-    void import (const juce::File& file);
+    // A newer request supersedes an earlier one, even while the table is being built.
+    // These methods are called outside the audio thread.
+    using RequestId = std::uint64_t;
+    RequestId import (const juce::File& file);
+    void cancelImport();
+    bool didImportSucceed (RequestId request) const;
 
     // Whether a file is still being loaded.
     bool isBusy() const noexcept { return busy.load(); }
@@ -74,6 +81,7 @@ public:
     {
         juce::String fileName;
         juce::String error;
+        juce::String loadingFileName {};
     };
 
     Status getStatus() const;
@@ -122,9 +130,17 @@ public:
     static Cycles readCycles (const juce::File& file);
 
 private:
+    struct ImportRequest
+    {
+        juce::File file;
+        RequestId id;
+    };
+
     juce::CriticalSection lock;        // never taken on the audio thread
     juce::CriticalSection publishLock; // nor this, held while a new table's made
-    juce::File pendingFile;
+    std::optional<ImportRequest> pendingImport;
+    RequestId latestRequest = 0;
+    RequestId successfulRequest = 0;
     Status status;
 
     // Every table that might still be in use, oldest first: the last is the newest.
@@ -140,11 +156,11 @@ private:
     ImportedTable::Ptr audioTable; // only touched on the audio thread
 
     void run() override;
-    void loadFile (const juce::File& file);
+    void loadFile (const ImportRequest& request);
     void freeUnusedTables();
 
     // Adds a new table (or one standing for none), and hands it to the audio thread.
-    void publish (std::vector<std::vector<float>> frames, const Status& newStatus);
+    void publish (std::vector<std::vector<float>> frames, const Status& newStatus, RequestId request = 0);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WavetableImporter)
 };

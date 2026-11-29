@@ -1,5 +1,7 @@
 #include "BoringSynthEditor.h"
 
+#include "BoringSynthProcessor.h"
+
 #include "Parameters.h"
 #include "Waveforms.h"
 
@@ -60,9 +62,6 @@ constexpr int presetMenuWidth = 260;
 constexpr int saveButtonWidth = 80;
 constexpr int loadWavetableButtonWidth = 130;
 
-// How often to check on a wavetable while it loads.
-constexpr int loadChecksPerSecond = 10;
-
 // Preset menu item IDs: the factory presets from 1, yours from 1001.
 constexpr int firstFactoryItemId = 1;
 constexpr int firstUserItemId = 1001;
@@ -93,7 +92,7 @@ private:
 
 } // namespace
 
-BoringSynthEditor::BoringSynthEditor (juce::AudioProcessor& processor, juce::AudioProcessorValueTreeState& state,
+BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::AudioProcessorValueTreeState& state,
                                       PresetManager& presetManager, std::atomic<float>& windowScale, const WaveformTables& tables,
                                       WavetableImporter& importer, const std::atomic<float>& playedPosition)
     : AudioProcessorEditor (processor),
@@ -125,6 +124,7 @@ BoringSynthEditor::BoringSynthEditor (juce::AudioProcessor& processor, juce::Aud
 
     wavetableStatus.setComponentID ("wavetableStatus");
     content.addAndMakeVisible (wavetableStatus);
+    wavetableImporter.addChangeListener (this);
     showWavetableStatus();
 
     for (const auto& layout : getLayout())
@@ -157,12 +157,7 @@ BoringSynthEditor::BoringSynthEditor (juce::AudioProcessor& processor, juce::Aud
 
     if (auto* waveform = parameters.getParameter (waveformId))
     {
-        waveformAttachment = std::make_unique<juce::ParameterAttachment> (*waveform, [this] (float value)
-        {
-            for (auto* id : { wavetablePositionId, positionAttackId, positionDecayId, positionSustainId, positionReleaseId, positionEnvAmountId })
-                if (auto* control = findControl (id))
-                    control->setEnabled (juce::roundToInt (value) >= firstWavetable);
-        });
+        waveformAttachment = std::make_unique<juce::ParameterAttachment> (*waveform, [this] (float value) { showPositionControls (juce::roundToInt (value)); });
         waveformAttachment->sendInitialUpdate();
     }
 
@@ -178,6 +173,7 @@ BoringSynthEditor::BoringSynthEditor (juce::AudioProcessor& processor, juce::Aud
 
 BoringSynthEditor::~BoringSynthEditor()
 {
+    wavetableImporter.removeChangeListener (this);
     presets.removeChangeListener (this);
 }
 
@@ -297,13 +293,13 @@ void BoringSynthEditor::savePreset (const juce::String& name)
                                                 {}, this);
 }
 
-// A preset or project loaded, which may have brought a wavetable of its own.
-void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster*)
+void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
-    showCurrentPreset();
+    if (source == &presets)
+        showCurrentPreset();
 
-    if (! isTimerRunning())
-        showWavetableStatus();
+    showWavetableStatus();
+    showPositionControls (juce::roundToInt (parameters.getRawParameterValue (waveformId)->load()));
 }
 
 //==============================================================================
@@ -322,36 +318,34 @@ void BoringSynthEditor::chooseWavetable()
 
 void BoringSynthEditor::loadWavetable (const juce::File& file)
 {
-    generationWhenLoading = wavetableImporter.getGeneration();
-    wavetableStatus.setText ("Loading " + file.getFileName() + "...", juce::dontSendNotification);
-    wavetableImporter.import (file);
-    startTimerHz (loadChecksPerSecond);
-}
-
-void BoringSynthEditor::timerCallback()
-{
-    if (wavetableImporter.isBusy())
-        return;
-
-    stopTimer();
+    static_cast<BoringSynthProcessor&> (*getAudioProcessor()).loadWavetable (file);
     showWavetableStatus();
-
-    // It's worked: play it. As one host gesture, like loading a preset.
-    if (wavetableImporter.getGeneration() != generationWhenLoading)
-    {
-        if (auto* waveform = parameters.getParameter (waveformId))
-        {
-            waveform->beginChangeGesture();
-            waveform->setValueNotifyingHost (waveform->convertTo0to1 ((float) importedWaveform));
-            waveform->endChangeGesture();
-        }
-    }
 }
 
 void BoringSynthEditor::showWavetableStatus()
 {
     const auto status = wavetableImporter.getStatus();
-    wavetableStatus.setText (status.error.isNotEmpty() ? status.error : status.fileName, juce::dontSendNotification);
+    auto text = status.error.isNotEmpty() ? status.error : status.fileName;
+
+    if (status.loadingFileName.isNotEmpty())
+        text = "Loading " + status.loadingFileName + "...";
+
+    wavetableStatus.setText (text, juce::dontSendNotification);
+}
+
+void BoringSynthEditor::showPositionControls (int waveform)
+{
+    auto canMove = waveform >= firstWavetable;
+
+    if (waveform == importedWaveform)
+    {
+        const auto table = wavetableImporter.getLatest();
+        canMove = table != nullptr && table->getCycles().size() > 1;
+    }
+
+    for (auto* id : { wavetablePositionId, positionAttackId, positionDecayId, positionSustainId, positionReleaseId, positionEnvAmountId })
+        if (auto* control = findControl (id))
+            control->setEnabled (canMove);
 }
 
 BoringSynthEditor::Control& BoringSynthEditor::addControl (const char* parameterId, const char* labelText)

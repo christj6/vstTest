@@ -21,7 +21,8 @@ class PresetManager  : public juce::ChangeBroadcaster
 {
 public:
     // The parameters and importer must outlive this.
-    PresetManager (juce::AudioProcessorValueTreeState& parameters, WavetableImporter& importer, const juce::File& userPresetFolder);
+    PresetManager (juce::AudioProcessorValueTreeState& parameters, WavetableImporter& importer,
+                   juce::CriticalSection& selectionLock, const juce::File& userPresetFolder);
 
     // Where your presets go: Documents/BoringSynth/Presets. Only created when you first save one.
     static juce::File getDefaultUserPresetFolder();
@@ -51,19 +52,19 @@ public:
     void writeTo (juce::ValueTree& state) const;
     void readFrom (const juce::ValueTree& state);
 
-    // A preset as XML (the current settings), and setting every parameter from one. Applying fails,
-    // changing nothing, if the XML isn't this plug-in's settings or is from a newer version of it.
+    // A preset as XML (the current settings).
     std::unique_ptr<juce::XmlElement> createPresetXml() const;
-    juce::Result applyPresetXml (const juce::XmlElement& xml);
 
 private:
     juce::AudioProcessorValueTreeState& parameters;
     WavetableImporter& wavetableImporter;
+    juce::CriticalSection& wavetableSelectionLock;
     juce::File userPresetFolder;
     juce::String currentName;
     int currentFactoryPreset = 0;
 
     juce::File getUserPresetFile (const juce::String& name) const;
+    juce::Result applyPresetXml (const juce::XmlElement& xml);
     void setCurrentPreset (const juce::String& name, int factoryIndex);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PresetManager)
