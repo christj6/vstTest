@@ -21,8 +21,20 @@ int main (int argc, char** argv)
         return testing::recordReference (argv[2]);
 
     if ((argc == 3 || argc == 4) && juce::String (argv[1]) == "--compare")
-        return testing::compareReference (argv[2], argc == 4 ? std::optional<double> (juce::String (argv[3]).getDoubleValue())
-                                                              : std::nullopt);
+    {
+        if (argc == 3)
+            return testing::compareReference (argv[2], {});
+
+        const auto tolerance = testing::parseNumber<double> (argv[3]);
+
+        if (! tolerance.has_value())
+        {
+            std::printf ("invalid comparison tolerance \"%s\" (expected a number in dBFS)\n", argv[3]);
+            return 1;
+        }
+
+        return testing::compareReference (argv[2], tolerance);
+    }
 
     if (argc == 2 && juce::String (argv[1]) == "--benchmark")
         return testing::runBenchmark();

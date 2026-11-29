@@ -51,10 +51,10 @@ Planned as steps 34a–34e, below. Each is ticked off here when its step is done
 
 ### Offline render and comparison tools
 
-- [ ] **Protect the source MIDI file during rendering.** Passing the same path for MIDI input and WAV output succeeds and replaces the MIDI with WAV data. Reject paths that identify the same file before opening the output, and check that the input bytes survive. [WAV output](../tests/RenderTool.cpp#L315)
-- [ ] **Reject invalid numeric arguments.** `--render` accepts `waveform=Saw` as zero and renders Sine. A mistyped `--compare` tolerance such as `typo` becomes 0 dBFS and lets a reference that differs by −12 dBFS pass. Check that both commands report the offending argument and exit with a failure. [Render overrides](../tests/RenderTool.cpp#L290) · [Compare arguments](../tests/Main.cpp#L23)
-- [ ] **Release sustained notes at the end of a MIDI file.** A file that ends after note-off with the sustain pedal still down produces a WAV that cuts off at full note level. Honor the end-of-track time, release outstanding notes and let the amp release finish before ending the WAV. [Event collection and render tail](../tests/RenderTool.cpp#L265)
-- [ ] **Read tempo events in timecode-based MIDI files.** Two files containing the same one-second note and 60 BPM tempo event render identically on Init. On Chopped Chords the SMPTE-timed file plays its tremolo at 120 BPM. Keep note timing in timecode and use the file's tempo for the synced LFO. [Tempo map](../tests/RenderTool.cpp#L196)
+- [x] **Protect the source MIDI file during rendering.** The renderer rejects a WAV path that identifies the input MIDI, including file aliases, and preserves the input bytes. [WAV output](../tests/RenderTool.cpp#L27)
+- [x] **Reject invalid numeric arguments.** `--render` overrides and `--compare` tolerances require complete, finite numbers. Both report the invalid argument and exit with a failure. [Render overrides](../tests/RenderTool.cpp#L460) · [Compare arguments](../tests/Main.cpp#L23)
+- [x] **Release sustained notes at the end of a MIDI file.** The renderer waits through the latest end-of-track, releases remaining notes, and renders the amp release. [Event collection and render tail](../tests/RenderTool.cpp#L495)
+- [x] **Read tempo events in timecode-based MIDI files.** SMPTE sets note and tempo-event timing, and the tempo events set the synced LFO's beat grid. [Tempo map](../tests/RenderTool.cpp#L353)
 
 ## Next
 

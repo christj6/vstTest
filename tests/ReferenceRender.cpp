@@ -205,6 +205,18 @@ void runReferenceRenderTests()
     check (recorded && identicalPasses, "comparing the reference render with itself passes");
     check (differenceFails, "a render that differs from the reference fails the comparison");
     check (withinTolerancePasses && beyondToleranceFails, "a difference fails only beyond the tolerance given");
+
+    juce::ChildProcess compare;
+    const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+    const auto started = compare.start (juce::StringArray { executable, "--compare", path, "typo" });
+    const auto finished = started && compare.waitForProcessToFinish (30000);
+
+    if (started && ! finished)
+        compare.kill();
+
+    const auto output = finished ? compare.readAllProcessOutput() : juce::String();
+    check (finished && compare.getExitCode() != 0 && output.contains ("typo"),
+           "--compare rejects a mistyped numeric tolerance and reports the argument");
 }
 
 } // namespace testing

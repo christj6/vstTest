@@ -235,9 +235,9 @@ The test program can play a MIDI file through the plug-in with one of its factor
 build/tests/Tests_artefacts/Release/Tests --render notes.mid out.wav "Chopped Chords"
 ```
 
-The host follows the MIDI file's tempo, including any tempo changes, from the start of the song; the tempo and song position it reports are worked out at the start of each block, as a DAW's are. The WAV carries on after the last MIDI event for the preset's release time plus a quarter of a second (at least a second), so long releases aren't cut off.
+The host follows the MIDI file's tempo from the start of the song and works out tempo and beat position at each block. In SMPTE-timed files, timecode sets the note timing and tempo events set the beat grid for the synced LFO. At the latest end-of-track, the renderer releases any remaining notes, including those held by sustain. The WAV carries on for the preset's release time plus a quarter second, with a one-second minimum. The output path must identify a different file from the input MIDI.
 
-After the preset's name, pass each override as `parameterId=number`. For knobs, give the value in the parameter's own units, as in `filterCutoff=1500 lfoDepth=50`. For menus, count from 0 in menu order (`waveform=2` selects Saw). For switches, use 0 for off and 1 for on (`lfoSync=1` turns sync on). [Parameter IDs and menu order](docs/DESIGN.md#permanent-identifiers).
+After the preset's name, pass each override as `parameterId=number`. For knobs, give the value in the parameter's own units, as in `filterCutoff=1500 lfoDepth=50`. For menus, count from 0 in menu order (`waveform=2` selects Saw). For switches, use 0 for off and 1 for on (`lfoSync=1` turns sync on). Overrides and `--compare` tolerances require complete, finite numbers. [Parameter IDs and menu order](docs/DESIGN.md#permanent-identifiers).
 
 This tool helped track down a click heard in FL Studio. The render matched the recording to 0.99999, apart from FL's channel volume.
 

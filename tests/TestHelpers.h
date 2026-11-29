@@ -7,7 +7,9 @@
 
 #include <cstdio>
 #include <functional>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <vector>
 
 // Shared by every test file. Checks print PASS or FAIL and count failures; the program's exit code
@@ -240,6 +242,21 @@ void runFilterTests();
 int recordReference (const char* path);
 int compareReference (const char* path, std::optional<double> toleranceDb);
 void runReferenceRenderTests();
+
+// Command-line numbers use a decimal point and must consume the whole argument.
+template <typename Number>
+std::optional<Number> parseNumber (const juce::String& argument)
+{
+    std::istringstream input (argument.toStdString());
+    input.imbue (std::locale::classic());
+    Number value {};
+
+    if (! (input >> value) || ! std::isfinite (value))
+        return {};
+
+    input >> std::ws;
+    return input.eof() ? std::optional<Number> (value) : std::nullopt;
+}
 
 // The CPU benchmark (Benchmark.cpp). Returns the program's exit code.
 int runBenchmark();
