@@ -26,16 +26,18 @@ Along the way, the test tools also gained a reference render (`--record` / `--co
 
 ## Open issues from the code review
 
-Planned as steps 34a–34e, below. Each is ticked off here when its step is done.
+The checklist tracks individual fixes and their regression cases for steps 34a–34e below.
 
 ### Wavetables and presets
 
 - [x] **Finish wavetable loads when the editor is closed.** The processor selects Imported after a successful file import, even if the editor has closed. [Import completion](../src/BoringSynthProcessor.cpp#L118)
-- [x] **Let the most recent preset or project choice win.** Loading either supersedes an earlier file request and its pending waveform switch. A project restored without a table still saves without one. [Import cancellation](../src/WavetableImporter.cpp#L121)
+- [x] **Let the most recent preset or supported project choice win.** Loading either supersedes an earlier file request and its pending waveform switch. A supported project restored without a table still saves without one. [Import cancellation](../src/WavetableImporter.cpp#L121)
 - [x] **Reload a preset chosen again in the plug-in menu.** Choosing the same factory or user preset reloads its saved settings. Hosts can repeat their current program to keep the live settings. [Preset menu](../src/BoringSynthEditor.cpp#L185)
 - [x] **Show which preset actually loaded.** A failed load explains the error and restores the active preset in the menu. [Preset selection](../src/BoringSynthEditor.cpp#L231)
-- [x] **Notify the DAW when the editor changes programs.** Choosing a factory or user preset in the menu sends a program-change notification after it loads. [Preset selection](../src/BoringSynthEditor.cpp#L231)
-- [x] **Protect projects saved in a newer state format.** An unsupported project isn't loaded, and the preset menu says so. Saving with nothing changed returns it byte for byte; once anything changes, saving saves the settings you now have, so edits are never silently thrown away. [Project restore](../src/BoringSynthProcessor.cpp#L273)
+- [x] **Notify the DAW when a preset is chosen from the menu.** Choosing a factory or user preset in the menu sends a program-change notification after it loads. [Preset selection](../src/BoringSynthEditor.cpp#L231)
+- [ ] **Protect projects saved in a newer state format.** Reopened (P1). Restore a version 2 project while a wavetable import is pending. If the older request then selects Imported, the next save writes version 1 and drops the newer settings without a user edit. Cancel the request before capturing the current settings. Test restoring while the file is loading and again when the table is ready but its selection timer has yet to fire. In both cases, saving after the timer runs should preserve the original bytes. [Project restore](../src/BoringSynthProcessor.cpp#L285) · [Import completion](../src/BoringSynthProcessor.cpp#L118)
+- [ ] **Update the newer-project notice as edits are made (P2).** Keep the editor open on a newer project and turn Volume. The menu still shows the newer-project notice even though saving now writes the edited settings. Check that the notice clears immediately and returns if Volume is restored to its original value. [Preset display](../src/BoringSynthEditor.cpp#L219) · [Change notifications](../src/BoringSynthEditor.cpp#L303)
+- [ ] **Notify the DAW when saving a new user preset changes programs (P2).** Start on a factory preset and save it under a new name. The current program becomes `(User preset)`, but the host receives no program-change notification. Check that a host listener receives one notification after a successful save that changes the program. [Editor save](../src/BoringSynthEditor.cpp#L295) · [Program selection on save](../src/PresetManager.cpp#L142)
 - [x] **Disable Position controls for single-frame imports.** Imported enables Position and its envelope controls once its table has several frames. [Waveform controls](../src/BoringSynthEditor.cpp#L336)
 
 ### Playback and MIDI
@@ -47,7 +49,8 @@ Planned as steps 34a–34e, below. Each is ticked off here when its step is done
 - [x] **Keep an envelope's release end time on repeated pedal-up.** A release in progress keeps its original slope and end time. [Envelope note-off](../src/Envelope.h#L66)
 - [x] **Report the remaining tail when Amp Release is shortened.** Each block updates the longest release still sounding. The reported tail covers that release and the current Amp Release setting. [Host tail length](../src/BoringSynthProcessor.cpp#L166)
 - [x] **Make long, shallow decays reach sustain.** The shared envelope counts samples through its decay so that a 10-second decay reaches 99% sustain on schedule at 44.1 kHz. [Decay calculation](../src/Envelope.h#L103)
-- [x] **Apply the 50 Hz synced LFO limit during playback.** At 1/32 and 600 BPM, the LFO advances at 50 Hz and uses that rate to follow the song position across block sizes. [Transport sync](../src/Synth.cpp#L183)
+- [x] **Apply the 50 Hz synced LFO limit at steady tempos during playback.** At 1/32 and a steady 600 BPM, the LFO advances at 50 Hz and uses that rate to follow the song position across block sizes. [Transport sync](../src/Synth.cpp#L183)
+- [ ] **Keep the capped LFO in phase across tempo changes (P3).** Hold a note with full-depth 1/32 synced tremolo and Retrigger off. During continuous playback, changing from 375 to 600 BPM shifts the tremolo phase even though both tempos give 50 Hz. Compare that render with one held at 375 BPM and check that a transport seek still moves the LFO to the song position. [Song-phase calculation](../src/Synth.cpp#L199)
 
 ### Offline render and comparison tools
 
@@ -65,7 +68,7 @@ Planned as steps 34a–34e, below. Each is ticked off here when its step is done
 
 **Phase 9: Ready to ship**
 
-First, the open issues above, in five steps. They only change unusual cases, so the reference render should stay identical.
+The four open cases above follow up on steps 34a, 34c and 34d. Fix the newer-project data loss first. The reference render should stay identical.
 - 34a. Voices and MIDI: a host reset silences every voice, pedal-held and stolen-and-fading notes included; Reset All Controllers (CC 121) also lifts the sustain pedal and centres pitch bend on its channel; All Notes Off and All Sound Off (CC 123, 120) lift the pedal only on their own channel, not every channel as JUCE does; and following the song aims at the synced LFO's capped 50 Hz rate, not the uncapped one.
 - 34b. Envelopes and the tail: a note-off on a block's first sample uses that block's release settings, in all three envelopes; another note-off during a release (a second pedal-up) leaves it alone, so it ends on time, as most synths do; long, shallow decays reach sustain (the level kept as a `double` if the reference render stays identical, otherwise counted through the stage); and the tail reported to the host covers releases already under way, worked out each block.
 - 34c. Projects and presets: a project from a newer state version is refused rather than loaded and saved back as version 1 (first, as it's the only issue that can lose data); choosing a preset in the window tells the host its program changed; choosing the same preset again reloads it, while the host repeating its current program still does nothing; and a preset that fails to load says why, and the menu shows the one actually playing.
