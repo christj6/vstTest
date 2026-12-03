@@ -918,6 +918,51 @@ void testProjectSupersedesAnImport()
     closeEditor (*processor);
 }
 
+void testNewerProjectSupersedesAnImport()
+{
+    juce::XmlElement xml (boringsynth::stateTag);
+    xml.setAttribute (boringsynth::stateVersionId, boringsynth::currentStateVersion + 1);
+    xml.createNewChildElement ("FutureSettings")->setAttribute ("value", "Keep this");
+    juce::MemoryBlock newer;
+    juce::AudioProcessor::copyXmlToBinary (xml, newer);
+    newer.append ("opaque", 6);
+
+    const auto frame = makeFrame (sineShape);
+    const WavFile large ({ joined (std::vector<std::vector<float>> (WavetableImporter::maxFrames, frame)) });
+    const WavFile small ({ frame });
+
+    for (const auto tableReady : { false, true })
+    {
+        BoringSynthProcessor processor;
+        auto& importer = processor.getWavetableImporter();
+        setParameter (processor, "waveform", (float) boringsynth::sawWaveform);
+        processor.loadWavetable (tableReady ? small.file() : large.file());
+
+        // Waiting for the worker here leaves the waveform switch queued on the message thread.
+        if (tableReady)
+            waitForImport (importer);
+
+        const auto tableBeforeRestore = importer.getLatest();
+        check (tableReady ? ! importer.isBusy() && tableBeforeRestore != nullptr
+                          : importer.isBusy() && tableBeforeRestore == nullptr,
+               tableReady ? "the table is ready before the Imported switch runs"
+                          : "the import is still running when the newer project arrives");
+
+        processor.setStateInformation (newer.getData(), (int) newer.getSize());
+        waitForImport (importer);
+        dispatchImportTimer();
+
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        check (saved == newer,
+               tableReady ? "saving preserves the original newer project bytes with the Imported switch queued"
+                          : "saving preserves the original newer project bytes after cancelling a running import");
+        check (! importer.isBusy() && importer.getLatest() == tableBeforeRestore
+                   && getParameter (processor, "waveform") == (float) boringsynth::sawWaveform,
+               "the earlier import leaves the restored project's live table and waveform intact");
+    }
+}
+
 void testLoadingFromTheWindow()
 {
     std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
@@ -1033,6 +1078,7 @@ void runImportTests()
     testImportFinishesAfterEditorCloses();
     testPresetsSupersedeAnImport();
     testProjectSupersedesAnImport();
+    testNewerProjectSupersedesAnImport();
     testLoadingFromTheWindow();
 }
 

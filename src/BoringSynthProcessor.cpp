@@ -279,6 +279,10 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     if (xml == nullptr || ! xml->hasTagName (stateTag))
         return;
 
+    // Cancel an older import before it can change the table or Waveform after the snapshot below.
+    const juce::ScopedLock selection (wavetableSelectionLock);
+    wavetableImporter.cancelImport();
+
     // A project from a newer version might mean something different by the same settings, so it isn't
     // loaded. Its bytes are kept to save back unless something changes (see getStateInformation), and
     // the window says so.
@@ -302,8 +306,6 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
         stateWhenNewerProjectArrived = {};
     }
 
-    const juce::ScopedLock sl (wavetableSelectionLock);
-    wavetableImporter.cancelImport();
     auto state = juce::ValueTree::fromXml (*xml);
 
     // Its imported wavetable first, so it's ready when Waveform turns to it. It isn't a parameter, so it
