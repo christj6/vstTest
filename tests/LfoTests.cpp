@@ -853,6 +853,50 @@ void testVeryFastSyncIsCapped()
            "a synced LFO follows the song at the capped 50 Hz rate across block sizes");
 }
 
+void testCappedSyncAcrossTempoChanges()
+{
+    constexpr double tempoAtLimit = 375.0, fasterTempo = 600.0;
+    constexpr double startQuarterNotes = 0.003 * tempoAtLimit / 60.0;
+    constexpr auto changeSeconds = changeSample / testSampleRate;
+    const auto beforeChange = hostPlaying (tempoAtLimit, startQuarterNotes);
+    // The beat position is continuous at the tempo change, but advances faster afterwards.
+    const auto afterChange = hostPlaying (fasterTempo, startQuarterNotes + changeSeconds * (tempoAtLimit - fasterTempo) / 60.0);
+    const auto changingTempo = [&] (int blockStart)
+    {
+        return blockStart < changeSample ? beforeChange (blockStart) : afterChange (blockStart);
+    };
+    const auto setUp = withSyncedLfo (thirtySecond, 100.0f, volume);
+    const auto steady = render ({ .events = heldNote, .setUp = setUp, .transport = beforeChange });
+    const auto changed = render ({ .events = heldNote, .setUp = setUp, .transport = changingTempo });
+    check (largestDifference (steady, changed) < 1.0e-6, "a tempo change from 375 to 600 BPM keeps 50 Hz tremolo in phase");
+
+    // Seek back while still capped, this time half a cycle away from uninterrupted playback.
+    constexpr int seekSample = changeSample + 16 * 512;
+    constexpr double seekQuarterNotes = 3.05;
+    const auto afterSeek = hostPlaying (fasterTempo, seekQuarterNotes - seekSample / testSampleRate * fasterTempo / 60.0);
+    const auto tempoChangeAndSeek = [&] (int blockStart)
+    {
+        return blockStart < seekSample ? changingTempo (blockStart) : afterSeek (blockStart);
+    };
+    const auto jumped = render ({ .events = heldNote, .setUp = setUp, .transport = tempoChangeAndSeek });
+    const auto alwaysThere = render ({ .events = heldNote, .setUp = setUp, .transport = afterSeek });
+    check (largestDifference (jumped, alwaysThere, seekSample + 240) < 1.0e-6,
+           "after a seek, the capped LFO fades to the new song position");
+
+    // A tempo drop below the cap restores the normal note grid.
+    constexpr double slowerTempo = 300.0;
+    const auto beatAtDrop = *afterChange (seekSample).getPpqPosition();
+    const auto belowLimit = hostPlaying (slowerTempo, beatAtDrop - seekSample / testSampleRate * slowerTempo / 60.0);
+    const auto tempoDrops = [&] (int blockStart)
+    {
+        return blockStart < seekSample ? changingTempo (blockStart) : belowLimit (blockStart);
+    };
+    const auto slowed = render ({ .events = heldNote, .setUp = setUp, .transport = tempoDrops });
+    const auto alwaysSlower = render ({ .events = heldNote, .setUp = setUp, .transport = belowLimit });
+    check (largestDifference (slowed, alwaysSlower, seekSample + 240) < 1.0e-6,
+           "dropping below the LFO rate cap restores its phase on the note grid");
+}
+
 //==============================================================================
 // The Lfo class on its own.
 
@@ -1136,6 +1180,7 @@ void runLfoTests()
     testSongJumpFades();
     testRetriggerWinsOverSync();
     testVeryFastSyncIsCapped();
+    testCappedSyncAcrossTempoChanges();
     testLfoShapesAreExactAwayFromJumps();
     testLfoShapesReachExactlyOne();
     testLfoJumpsTakeFiveMs();

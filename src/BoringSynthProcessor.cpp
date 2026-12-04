@@ -168,7 +168,7 @@ void BoringSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
-    synth.setTransport (readTransport (getPlayHead()));
+    synth.setTransport (readTransport (getPlayHead()), buffer.getNumSamples());
     wavetableImporter.prepareForBlock();
     synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples());
     publishVoiceState();

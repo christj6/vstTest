@@ -95,7 +95,7 @@ public:
 
     // Called at the start of every block, before it's rendered, with what the host says about its
     // transport: a synced LFO follows its tempo and, while it plays, its song position.
-    void setTransport (const Transport& transport);
+    void setTransport (const Transport& transport, int numSamples);
 
     // How long the saw's and square's jumps take, as ramps, in seconds: as long as the shortest
     // release, so they don't click. Also how long the LFO takes to fade when it jumps elsewhere in its
@@ -120,6 +120,16 @@ private:
 
     // The host's tempo, or the last one it gave, or defaultTempoBpm if it never has.
     double tempoBpm = defaultTempoBpm;
+
+    struct SongSync
+    {
+        double nextQuarterNotes;
+        double noteQuarterNotes;
+        double cycleQuarterNotes;
+        double phaseOffsetCycles;
+    };
+
+    std::optional<SongSync> previousSongSync;
 
     // How much of the LFO each destination gets (indexed by position in lfoDestinationNames): 1 for
     // the chosen one and 0 for the others, except while crossfading after the destination changes.

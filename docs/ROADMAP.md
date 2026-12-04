@@ -50,7 +50,7 @@ The checklist tracks individual fixes and their regression cases for steps 34aâ€
 - [x] **Report the remaining tail when Amp Release is shortened.** Each block updates the longest release still sounding. The reported tail covers that release and the current Amp Release setting. [Host tail length](../src/BoringSynthProcessor.cpp#L166)
 - [x] **Make long, shallow decays reach sustain.** The shared envelope counts samples through its decay so that a 10-second decay reaches 99% sustain on schedule at 44.1 kHz. [Decay calculation](../src/Envelope.h#L103)
 - [x] **Apply the 50 Hz synced LFO limit at steady tempos during playback.** At 1/32 and a steady 600 BPM, the LFO advances at 50 Hz and uses that rate to follow the song position across block sizes. [Transport sync](../src/Synth.cpp#L183)
-- [ ] **Keep the capped LFO in phase across tempo changes (P3).** Hold a note with full-depth 1/32 synced tremolo and Retrigger off. During continuous playback, changing from 375 to 600 BPM shifts the tremolo phase even though both tempos give 50 Hz. Compare that render with one held at 375 BPM and check that a transport seek still moves the LFO to the song position. [Song-phase calculation](../src/Synth.cpp#L199)
+- [x] **Keep the capped LFO in phase across tempo changes (P3).** At 1/32, changing from 375 to 600 BPM during continuous playback keeps the 50 Hz tremolo in phase. A transport seek still fades to the new song position. [Transport sync](../src/Synth.cpp#L183)
 
 ### Offline render and comparison tools
 
@@ -68,7 +68,7 @@ The checklist tracks individual fixes and their regression cases for steps 34aâ€
 
 **Phase 9: Ready to ship**
 
-The remaining open case follows up on step 34a. The reference render should stay identical.
+The reference render should stay identical.
 - 34a. Voices and MIDI: a host reset silences every voice, pedal-held and stolen-and-fading notes included; Reset All Controllers (CC 121) also lifts the sustain pedal and centres pitch bend on its channel; All Notes Off and All Sound Off (CC 123, 120) lift the pedal only on their own channel, not every channel as JUCE does; and following the song aims at the synced LFO's capped 50 Hz rate, not the uncapped one.
 - 34b. Envelopes and the tail: a note-off on a block's first sample uses that block's release settings, in all three envelopes; another note-off during a release (a second pedal-up) leaves it alone, so it ends on time, as most synths do; long, shallow decays reach sustain (the level kept as a `double` if the reference render stays identical, otherwise counted through the stage); and the tail reported to the host covers releases already under way, worked out each block.
 - 34c. Projects and presets: a project from a newer state version is refused rather than loaded and saved back as version 1 (first, as it's the only issue that can lose data); choosing a preset in the window tells the host its program changed; choosing the same preset again reloads it, while the host repeating its current program still does nothing; and a preset that fails to load says why, and the menu shows the one actually playing.

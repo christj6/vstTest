@@ -23,9 +23,8 @@ constexpr int modWheelController = 1;
 constexpr int resetAllControllers = 121;
 constexpr int pitchWheelCentre = 8192;
 
-// How far, as a fraction of its cycle, a synced LFO may drift from the song's position before it's
-// moved back (with a fade). It never drifts that far in ordinary playback, so only loops, jumps and
-// starting playback move it, and the output doesn't depend on the host's block size.
+// Tolerance in LFO cycles for matching the song position. Ordinary playback stays within this
+// tolerance, regardless of block size.
 constexpr double lfoSyncTolerance = 1.0e-4;
 
 // How far the LFO moves the pitch, in semitones either way, for a depth from 0 to 1. Squared, so
@@ -58,6 +57,7 @@ void Synth::setCurrentPlaybackSampleRate (double newRate)
     // The LFO starts again from the beginning of its cycle, in its current shape and at the current
     // depth rather than fading or gliding to them.
     lfo.reset();
+    previousSongSync.reset();
     lfo.setShape (getCurrentShape(), 0);
     lfoDepth.reset (newRate, lfoDepthSmoothingSeconds);
     lfoDepth.setCurrentAndTargetValue (getLfoDepthTarget());
@@ -180,29 +180,62 @@ void Synth::handleController (int midiChannel, int controllerNumber, int control
     Synthesiser::handleController (midiChannel, controllerNumber, controllerValue);
 }
 
-void Synth::setTransport (const Transport& transport)
+void Synth::setTransport (const Transport& transport, int numSamples)
 {
     if (transport.tempoBpm.has_value() && *transport.tempoBpm > 0.0)
         tempoBpm = *transport.tempoBpm;
 
-    // Synced, and while the song plays, the LFO's position follows the song's: one cycle every so many
-    // quarter notes, counted from the start of the song. Unless notes retrigger it, which wins. If it
-    // has drifted (which only a loop, a jump or starting playback does), it fades to where it should be.
+    // While playing, the song sets the synced LFO's phase unless notes are set to retrigger it.
     const auto followSong = isSynced() && parameters.retrigger.load() < 0.5f
                          && transport.isPlaying && transport.songPositionQuarterNotes.has_value();
 
     if (! followSong)
+    {
+        previousSongSync.reset();
         return;
+    }
 
     constexpr auto twoPi = juce::MathConstants<double>::twoPi;
+    const auto quarterNotes = *transport.songPositionQuarterNotes;
+    const auto quarterNotesPerSecond = tempoBpm / 60.0;
+    const auto noteQuarterNotes = getSyncedCycleQuarterNotes();
     // At high tempos the 50 Hz cap makes each cycle span more of the song's quarter notes.
-    const auto cycleQuarterNotes = std::max (getSyncedCycleQuarterNotes(), tempoBpm / 60.0 / maxSyncedLfoRateHz);
-    const auto cycles = *transport.songPositionQuarterNotes / cycleQuarterNotes;
+    const auto cappedQuarterNotes = quarterNotesPerSecond / maxSyncedLfoRateHz;
+    const auto cycleQuarterNotes = std::max (noteQuarterNotes, cappedQuarterNotes);
+    const auto songCycles = quarterNotes / cycleQuarterNotes;
+    const auto phaseAtSongPosition = songCycles - std::floor (songCycles);
+
+    // A tempo change at the cap stretches the cycle's beat length without changing its speed.
+    // Keep the phase already reached until the song jumps or the LFO returns to the note grid.
+    const auto currentSampleRate = getSampleRate();
+    const auto trackCappedPhase = cappedQuarterNotes >= noteQuarterNotes && currentSampleRate > 0.0;
+    double phaseOffsetCycles = 0.0;
+
+    if (trackCappedPhase && previousSongSync.has_value() && noteQuarterNotes == previousSongSync->noteQuarterNotes
+        && std::abs (quarterNotes - previousSongSync->nextQuarterNotes) <= lfoSyncTolerance * previousSongSync->cycleQuarterNotes)
+    {
+        phaseOffsetCycles = previousSongSync->phaseOffsetCycles;
+
+        if (cycleQuarterNotes != previousSongSync->cycleQuarterNotes)
+            phaseOffsetCycles = lfo.getPhase() / twoPi - phaseAtSongPosition;
+    }
+
+    if (trackCappedPhase)
+    {
+        const auto nextQuarterNotes = quarterNotes + numSamples / currentSampleRate * quarterNotesPerSecond;
+        previousSongSync = SongSync { nextQuarterNotes, noteQuarterNotes, cycleQuarterNotes, phaseOffsetCycles };
+    }
+    else
+    {
+        previousSongSync.reset();
+    }
+
+    const auto cycles = phaseAtSongPosition + phaseOffsetCycles;
     const auto songPhase = twoPi * (cycles - std::floor (cycles));
     const auto drift = std::remainder (songPhase - lfo.getPhase(), twoPi) / twoPi;
 
     if (std::abs (drift) > lfoSyncTolerance)
-        lfo.restart (juce::roundToInt (lfoJumpSeconds * getSampleRate()), songPhase < twoPi ? songPhase : 0.0);
+        lfo.restart (juce::roundToInt (lfoJumpSeconds * currentSampleRate), songPhase < twoPi ? songPhase : 0.0);
 }
 
 // The LFO's rate in Hz: the knob's, or synced, a cycle every so many quarter notes at the tempo, at
