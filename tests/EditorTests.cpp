@@ -725,6 +725,20 @@ void testPresetMenu()
                && getParameter (*processor, "volume") == activeVolume && listener.changes.empty(),
            "a failed preset choice restores the active menu entry and leaves the sound and host program intact");
 
+    const auto savedFromFactory = presets.saveUserPreset ("Saved from factory");
+    check (savedFromFactory && listener.changes == std::vector<int> { processor->getNumPrograms() - 1 },
+           "saving a factory sound as a user preset reports the new program once");
+
+    listener.changes.clear();
+    const auto savedFromUser = presets.saveUserPreset ("Another user preset");
+    check (savedFromUser && listener.changes.empty(), "saving another user preset keeps the current host program");
+
+    processor->setCurrentProgram (3);
+    presets.setUserPresetFolder (folder.getChildFile ("Saved from factory.xml"));
+    const auto failedSave = ! presets.saveUserPreset ("Unwritable");
+    check (failedSave && processor->getCurrentProgram() == 3 && listener.changes.empty(),
+           "a failed preset save keeps the current program and sends no host notification");
+
     processor->removeListener (&listener);
     closeEditor (*processor);
     folder.deleteRecursively();
@@ -765,12 +779,44 @@ void testNewerProjectShownInPresetMenu()
     const auto ordinary = menuText ({});
     const auto arriving = menuText ([&] { processor->setStateInformation (newer.getData(), (int) newer.getSize()); });
     const auto reopened = menuText ({});
+    const juce::String notice = boringsynth::BoringSynthEditor::newerProjectText;
+
+    auto* liveEditor = processor->createEditorAndMakeActive();
+    auto* liveMenu = dynamic_cast<juce::ComboBox*> (findDescendant (*liveEditor, "presetMenu"));
+    auto* volume = dynamic_cast<juce::Slider*> (findDescendant (*liveEditor, "volume"));
+
+    if (liveMenu != nullptr && volume != nullptr)
+    {
+        const auto menuShows = [&] (const juce::String& text)
+        {
+            for (int waited = 0; waited < 2000 && liveMenu->getText() != text; waited += 10)
+            {
+                juce::Thread::sleep (10);
+                juce::Timer::callPendingTimersSynchronously();
+            }
+
+            return liveMenu->getText() == text;
+        };
+
+        const auto originalVolume = volume->getValue();
+        volume->setValue (-6.0, juce::sendNotificationSync);
+        const auto cleared = menuShows (presets.getFactoryPresetName (0));
+        check (cleared, "editing Volume clears the newer-project notice in the open editor");
+
+        volume->setValue (originalVolume, juce::sendNotificationSync);
+        check (menuShows (notice) && cleared, "restoring Volume brings the newer-project notice back in the same editor");
+    }
+    else
+    {
+        check (false, "the editor has a preset menu and a Volume control");
+    }
+
+    closeEditor (*processor);
     setParameter (*processor, "volume", -6.0f);
     const auto afterAChange = menuText ({});
     processor->setStateInformation (newer.getData(), (int) newer.getSize());
     const auto afterAPreset = menuText ([&] { presets.loadFactoryPreset (2); });
 
-    const juce::String notice = boringsynth::BoringSynthEditor::newerProjectText;
     std::printf ("      preset menu: ordinary '%s', arriving '%s', reopened '%s', after a change '%s', after a preset '%s'\n",
                  ordinary.toRawUTF8(), arriving.toRawUTF8(), reopened.toRawUTF8(), afterAChange.toRawUTF8(), afterAPreset.toRawUTF8());
     check (ordinary == presets.getFactoryPresetName (0), "an ordinary project shows its preset");

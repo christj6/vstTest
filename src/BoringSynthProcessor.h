@@ -64,9 +64,11 @@ public:
 
     PresetManager& getPresetManager() noexcept { return presets; }
 
-    // Whether the last project loaded was saved by a newer version of the plug-in, so wasn't loaded,
-    // and nothing has changed since: saving now would save that project as it was. The notice sends a
-    // change message when such a project arrives.
+    // Whether the processor is holding a project from a newer version.
+    bool hasPreservedNewerProject() const;
+
+    // Whether saving now would return that project's original bytes. The notice sends a change
+    // message when a newer project arrives.
     bool isKeepingNewerProject();
     juce::ChangeBroadcaster& getNewerProjectNotice() noexcept { return newerProjectNotice; }
 
@@ -159,7 +161,7 @@ private:
 
     float getVolumeGain() const;
     int getUserPresetProgram() const;
-    juce::ValueTree createState(); // what a project saves, apart from the window's size
+    juce::ValueTree copyProjectSettings(); // parameters and preset, apart from the table and current window size
     void publishVoiceState() noexcept;
     void timerCallback() override;
 

@@ -141,6 +141,8 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
         groups.push_back (std::move (group));
     }
 
+    synthProcessor.addListener (this);
+
     content.addAndMakeVisible (wavetableDisplay);
 
     for (int row = 0; row < numRows; ++row)
@@ -176,6 +178,10 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
 
 BoringSynthEditor::~BoringSynthEditor()
 {
+    stopTimer();
+
+    synthProcessor.removeListener (this);
+
     wavetableImporter.removeChangeListener (this);
     synthProcessor.getNewerProjectNotice().removeChangeListener (this);
     presets.removeChangeListener (this);
@@ -218,6 +224,16 @@ void BoringSynthEditor::refreshPresetMenu()
 
 void BoringSynthEditor::showCurrentPreset()
 {
+    if (synthProcessor.hasPreservedNewerProject())
+    {
+        if (! isTimerRunning())
+            startTimerHz (60);
+    }
+    else
+    {
+        stopTimer();
+    }
+
     const auto current = presets.getCurrentPresetName();
 
     // The settings playing aren't the project's, so the menu says so rather than naming a preset.
@@ -302,11 +318,23 @@ void BoringSynthEditor::savePreset (const juce::String& name)
 
 void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
-    if (source == &presets || source == &synthProcessor.getNewerProjectNotice())
+    if (source == &presets || source == &synthProcessor.getNewerProjectNotice() || isTimerRunning())
         showCurrentPreset();
 
     showWavetableStatus();
     showPositionControls (juce::roundToInt (parameters.getRawParameterValue (waveformId)->load()));
+}
+
+void BoringSynthEditor::audioProcessorParameterChanged (juce::AudioProcessor*, int, float)
+{
+    // JUCE calls this after updating the parameter tree. It can run on a host's audio thread.
+    parameterEdited.store (true, std::memory_order_release);
+}
+
+void BoringSynthEditor::timerCallback()
+{
+    if (parameterEdited.exchange (false, std::memory_order_acquire))
+        showCurrentPreset();
 }
 
 //==============================================================================

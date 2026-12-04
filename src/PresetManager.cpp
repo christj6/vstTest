@@ -139,7 +139,14 @@ bool PresetManager::saveUserPreset (const juce::String& name)
     if (! userPresetFolder.createDirectory() || xml == nullptr || ! xml->writeTo (file))
         return false;
 
+    const juce::ScopedLock sl (wavetableSelectionLock);
+    auto& processor = parameters.processor;
+    const auto previousProgram = processor.getCurrentProgram();
     setCurrentPreset (file.getFileNameWithoutExtension(), -1);
+
+    if (processor.getCurrentProgram() != previousProgram)
+        processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails{}.withProgramChanged (true));
+
     return true;
 }
 

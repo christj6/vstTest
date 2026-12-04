@@ -234,25 +234,48 @@ int BoringSynthProcessor::getUserPresetProgram() const
     return presets.getNumFactoryPresets();
 }
 
-juce::ValueTree BoringSynthProcessor::createState()
+juce::ValueTree BoringSynthProcessor::copyProjectSettings()
 {
     auto state = parameters.copyState();
     state.setProperty (stateVersionId, currentStateVersion, nullptr);
     presets.writeTo (state);
-    wavetableImporter.writeTo (state);
     return state;
+}
+
+bool BoringSynthProcessor::hasPreservedNewerProject() const
+{
+    const juce::ScopedLock sl (projectStateLock);
+    return newerProjectState.getSize() != 0;
 }
 
 bool BoringSynthProcessor::isKeepingNewerProject()
 {
-    const auto state = createState();
-    const juce::ScopedLock sl (projectStateLock);
-    return newerProjectState.getSize() != 0 && state.isEquivalentTo (stateWhenNewerProjectArrived);
+    juce::ValueTree original;
+
+    {
+        const juce::ScopedLock sl (projectStateLock);
+        original = stateWhenNewerProjectArrived;
+    }
+
+    if (! original.isValid())
+        return false;
+
+    // Compare the settings first so turning a knob doesn't serialise a large wavetable on each tick.
+    auto settings = copyProjectSettings();
+    auto originalSettings = original.createCopy();
+    originalSettings.removeChild (originalSettings.getChildWithName (WavetableImporter::stateChildId), nullptr);
+
+    if (! settings.isEquivalentTo (originalSettings))
+        return false;
+
+    wavetableImporter.writeTo (settings);
+    return settings.isEquivalentTo (original);
 }
 
 void BoringSynthProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    auto state = createState();
+    auto state = copyProjectSettings();
+    wavetableImporter.writeTo (state);
 
     {
         const juce::ScopedLock sl (projectStateLock);
@@ -288,7 +311,8 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     // the window says so.
     if (xml->getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
     {
-        const auto state = createState();
+        auto state = copyProjectSettings();
+        wavetableImporter.writeTo (state);
 
         {
             const juce::ScopedLock sl (projectStateLock);
