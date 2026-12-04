@@ -116,7 +116,6 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
     saveButton.onClick = [this] { askToSavePreset(); };
     content.addAndMakeVisible (saveButton);
 
-    refreshPresetMenu();
     presets.addChangeListener (this);
 
     synthProcessor.getNewerProjectNotice().addChangeListener (this);
@@ -140,8 +139,6 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
 
         groups.push_back (std::move (group));
     }
-
-    synthProcessor.addListener (this);
 
     content.addAndMakeVisible (wavetableDisplay);
 
@@ -174,13 +171,13 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
                      juce::roundToInt ((float) normalWidth * maxScale), juce::roundToInt ((float) normalHeight * maxScale));
     getConstrainer()->setFixedAspectRatio ((double) normalWidth / (double) normalHeight);
     setSize (juce::roundToInt ((float) normalWidth * openingScale), juce::roundToInt ((float) normalHeight * openingScale));
+
+    refreshPresetMenu();
 }
 
 BoringSynthEditor::~BoringSynthEditor()
 {
     stopTimer();
-
-    synthProcessor.removeListener (this);
 
     wavetableImporter.removeChangeListener (this);
     synthProcessor.getNewerProjectNotice().removeChangeListener (this);
@@ -224,6 +221,9 @@ void BoringSynthEditor::refreshPresetMenu()
 
 void BoringSynthEditor::showCurrentPreset()
 {
+    // Sample the revision before reading the state so an edit during the read gets a later refresh.
+    displayedParameterRevision = synthProcessor.getParameterRevision();
+
     if (synthProcessor.hasPreservedNewerProject())
     {
         if (! isTimerRunning())
@@ -325,15 +325,9 @@ void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
     showPositionControls (juce::roundToInt (parameters.getRawParameterValue (waveformId)->load()));
 }
 
-void BoringSynthEditor::audioProcessorParameterChanged (juce::AudioProcessor*, int, float)
-{
-    // JUCE calls this after updating the parameter tree. It can run on a host's audio thread.
-    parameterEdited.store (true, std::memory_order_release);
-}
-
 void BoringSynthEditor::timerCallback()
 {
-    if (parameterEdited.exchange (false, std::memory_order_acquire))
+    if (synthProcessor.getParameterRevision() != displayedParameterRevision)
         showCurrentPreset();
 }
 

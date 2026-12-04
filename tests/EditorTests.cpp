@@ -6,6 +6,7 @@
 #include "WavetableDisplay.h"
 
 #include <map>
+#include <thread>
 
 // Editor tests: the plug-in's window opens, closes and opens again, and makes no difference to the
 // sound; every parameter has a control of the right kind, connected both ways; and the controls fit.
@@ -744,18 +745,34 @@ void testPresetMenu()
     folder.deleteRecursively();
 }
 
+juce::MemoryBlock makeNewerProjectState (juce::AudioProcessor& processor)
+{
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    xml->setAttribute ("stateVersion", 2);
+    juce::AudioProcessor::copyXmlToBinary (*xml, state);
+    return state;
+}
+
+bool waitForPresetText (const juce::ComboBox& menu, const juce::String& text)
+{
+    for (int waited = 0; waited < 2000 && menu.getText() != text; waited += 10)
+    {
+        juce::Thread::sleep (10);
+        juce::Timer::callPendingTimersSynchronously();
+    }
+
+    return menu.getText() == text;
+}
+
 void testNewerProjectShownInPresetMenu()
 {
     // A project from a newer version isn't loaded. The preset menu says so, whether the window is open when
     // the project arrives or opens afterwards, rather than naming a preset; until anything changes, when
     // saving would save your settings instead.
     auto processor = std::unique_ptr<boringsynth::BoringSynthProcessor> (dynamic_cast<boringsynth::BoringSynthProcessor*> (createPluginFilter()));
-    juce::MemoryBlock state;
-    processor->getStateInformation (state);
-    auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
-    xml->setAttribute ("stateVersion", 2);
-    juce::MemoryBlock newer;
-    juce::AudioProcessor::copyXmlToBinary (*xml, newer);
+    const auto newer = makeNewerProjectState (*processor);
     auto& presets = processor->getPresetManager();
 
     // Opens the window, does something with it open, and returns what the preset menu shows then.
@@ -787,24 +804,13 @@ void testNewerProjectShownInPresetMenu()
 
     if (liveMenu != nullptr && volume != nullptr)
     {
-        const auto menuShows = [&] (const juce::String& text)
-        {
-            for (int waited = 0; waited < 2000 && liveMenu->getText() != text; waited += 10)
-            {
-                juce::Thread::sleep (10);
-                juce::Timer::callPendingTimersSynchronously();
-            }
-
-            return liveMenu->getText() == text;
-        };
-
         const auto originalVolume = volume->getValue();
         volume->setValue (-6.0, juce::sendNotificationSync);
-        const auto cleared = menuShows (presets.getFactoryPresetName (0));
+        const auto cleared = waitForPresetText (*liveMenu, presets.getFactoryPresetName (0));
         check (cleared, "editing Volume clears the newer-project notice in the open editor");
 
         volume->setValue (originalVolume, juce::sendNotificationSync);
-        check (menuShows (notice) && cleared, "restoring Volume brings the newer-project notice back in the same editor");
+        check (waitForPresetText (*liveMenu, notice) && cleared, "restoring Volume brings the newer-project notice back in the same editor");
     }
     else
     {
@@ -824,6 +830,72 @@ void testNewerProjectShownInPresetMenu()
     check (reopened == notice, "the window opened on an unchanged newer project shows it in the preset menu");
     check (afterAChange == presets.getFactoryPresetName (0), "once anything has changed, the window opens on the preset again");
     check (afterAPreset == presets.getFactoryPresetName (2), "choosing a preset shows that preset");
+}
+
+void testEditorLifetimeDuringAutomation()
+{
+    // JUCE can call a processor listener from the host's thread after unlocking the listener list.
+    // Opening or closing a window must leave that list alone.
+    struct Processor final : boringsynth::BoringSynthProcessor
+    {
+        void addListener (juce::AudioProcessorListener* listener) override
+        {
+            ++listenerChanges;
+            AudioProcessor::addListener (listener);
+        }
+
+        void removeListener (juce::AudioProcessorListener* listener) override
+        {
+            ++listenerChanges;
+            AudioProcessor::removeListener (listener);
+        }
+
+        int listenerChanges = 0;
+    } processor;
+
+    // Constructing the first knob lets the test deliver a host edit part-way through opening,
+    // without depending on when the host thread is scheduled relative to the editor constructor.
+    struct EditDuringOpening final : juce::LookAndFeel_V4
+    {
+        explicit EditDuringOpening (juce::AudioProcessor& p) : processor (p)
+        {
+            setDefaultLookAndFeel (this);
+            armed = true;
+        }
+
+        ~EditDuringOpening() override { setDefaultLookAndFeel (previous); }
+
+        juce::Label* createSliderTextBox (juce::Slider& slider) override
+        {
+            if (armed && ! didEdit)
+            {
+                didEdit = true;
+                std::thread host ([this] { setParameter (processor, "volume", -6.0f); });
+                host.join();
+            }
+
+            return LookAndFeel_V4::createSliderTextBox (slider);
+        }
+
+        juce::AudioProcessor& processor;
+        juce::LookAndFeel* previous = &getDefaultLookAndFeel();
+        bool armed = false;
+        bool didEdit = false;
+    };
+
+    const auto newer = makeNewerProjectState (processor);
+    processor.setStateInformation (newer.getData(), (int) newer.getSize());
+    const auto listenersBeforeOpening = processor.listenerChanges;
+
+    EditDuringOpening lookAndFeel (processor);
+    auto* editor = processor.createEditorAndMakeActive();
+    const auto* menu = editor == nullptr ? nullptr : dynamic_cast<juce::ComboBox*> (findDescendant (*editor, "presetMenu"));
+    const auto preset = processor.getPresetManager().getFactoryPresetName (0);
+    check (lookAndFeel.didEdit && menu != nullptr && waitForPresetText (*menu, preset),
+           "host automation during editor startup clears the newer-project notice");
+    closeEditor (processor);
+    check (processor.listenerChanges == listenersBeforeOpening,
+           "opening and closing the editor leaves the processor's automation listener list intact");
 }
 
 } // namespace
@@ -848,6 +920,7 @@ void runEditorTests()
     testWindowSizeRemembered();
     testPresetMenu();
     testNewerProjectShownInPresetMenu();
+    testEditorLifetimeDuringAutomation();
 }
 
 int saveEditorSnapshot (const char* path, float displayScale, const juce::String& presetName)

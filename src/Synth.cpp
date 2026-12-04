@@ -57,7 +57,7 @@ void Synth::setCurrentPlaybackSampleRate (double newRate)
     // The LFO starts again from the beginning of its cycle, in its current shape and at the current
     // depth rather than fading or gliding to them.
     lfo.reset();
-    previousSongSync.reset();
+    previousCappedSongBlock.reset();
     lfo.setShape (getCurrentShape(), 0);
     lfoDepth.reset (newRate, lfoDepthSmoothingSeconds);
     lfoDepth.setCurrentAndTargetValue (getLfoDepthTarget());
@@ -180,6 +180,34 @@ void Synth::handleController (int midiChannel, int controllerNumber, int control
     Synthesiser::handleController (midiChannel, controllerNumber, controllerValue);
 }
 
+bool Synth::CappedSongBlock::continuesInto (const CappedSongBlock& next, double currentSampleRate) const noexcept
+{
+    const auto beatsAdvanced = next.quarterNotes - quarterNotes;
+    if (noteQuarterNotes != next.noteQuarterNotes || (numSamples > 0 && beatsAdvanced <= 0.0))
+        return false;
+
+    const auto seconds = numSamples / currentSampleRate;
+    const auto expectedBeats = seconds * quarterNotesPerSecond;
+    const auto tolerance = lfoSyncTolerance * quarterNotesPerSecond / maxSyncedLfoRateHz;
+
+    if (samplePosition.has_value() && next.samplePosition.has_value() && *samplePosition != *next.samplePosition)
+    {
+        // Subtract unsigned positions so even a jump across the signed range is well defined.
+        const auto sampleAdvance = static_cast<std::uint64_t> (*next.samplePosition) - static_cast<std::uint64_t> (*samplePosition);
+        if (*next.samplePosition > *samplePosition && sampleAdvance == static_cast<std::uint64_t> (numSamples))
+            return true;
+
+        // Hosts can rebase their sample timeline on a tempo change while the beats stay continuous.
+        return next.quarterNotesPerSecond != quarterNotesPerSecond && std::abs (beatsAdvanced - expectedBeats) <= tolerance;
+    }
+
+    // With only a usable beat position, a tempo step or ramp can advance anywhere between these
+    // bounds. A short seek during the change can look the same to a host that reports no samples.
+    const auto beatsAtNewTempo = seconds * next.quarterNotesPerSecond;
+    const auto [minBeats, maxBeats] = std::minmax (expectedBeats, beatsAtNewTempo);
+    return beatsAdvanced >= minBeats - tolerance && beatsAdvanced <= maxBeats + tolerance;
+}
+
 void Synth::setTransport (const Transport& transport, int numSamples)
 {
     if (transport.tempoBpm.has_value() && *transport.tempoBpm > 0.0)
@@ -191,7 +219,7 @@ void Synth::setTransport (const Transport& transport, int numSamples)
 
     if (! followSong)
     {
-        previousSongSync.reset();
+        previousCappedSongBlock.reset();
         return;
     }
 
@@ -201,36 +229,24 @@ void Synth::setTransport (const Transport& transport, int numSamples)
     const auto noteQuarterNotes = getSyncedCycleQuarterNotes();
     // At high tempos the 50 Hz cap makes each cycle span more of the song's quarter notes.
     const auto cappedQuarterNotes = quarterNotesPerSecond / maxSyncedLfoRateHz;
-    const auto cycleQuarterNotes = std::max (noteQuarterNotes, cappedQuarterNotes);
-    const auto songCycles = quarterNotes / cycleQuarterNotes;
-    const auto phaseAtSongPosition = songCycles - std::floor (songCycles);
-
-    // A tempo change at the cap stretches the cycle's beat length without changing its speed.
-    // Keep the phase already reached until the song jumps or the LFO returns to the note grid.
     const auto currentSampleRate = getSampleRate();
-    const auto trackCappedPhase = cappedQuarterNotes >= noteQuarterNotes && currentSampleRate > 0.0;
-    double phaseOffsetCycles = 0.0;
 
-    if (trackCappedPhase && previousSongSync.has_value() && noteQuarterNotes == previousSongSync->noteQuarterNotes
-        && std::abs (quarterNotes - previousSongSync->nextQuarterNotes) <= lfoSyncTolerance * previousSongSync->cycleQuarterNotes)
+    if (cappedQuarterNotes >= noteQuarterNotes && currentSampleRate > 0.0)
     {
-        phaseOffsetCycles = previousSongSync->phaseOffsetCycles;
+        const CappedSongBlock block { transport.songPositionSamples, quarterNotes, quarterNotesPerSecond, noteQuarterNotes, numSamples };
+        const auto continuesSong = previousCappedSongBlock.has_value() && previousCappedSongBlock->continuesInto (block, currentSampleRate);
+        previousCappedSongBlock = block;
 
-        if (cycleQuarterNotes != previousSongSync->cycleQuarterNotes)
-            phaseOffsetCycles = lfo.getPhase() / twoPi - phaseAtSongPosition;
-    }
-
-    if (trackCappedPhase)
-    {
-        const auto nextQuarterNotes = quarterNotes + numSamples / currentSampleRate * quarterNotesPerSecond;
-        previousSongSync = SongSync { nextQuarterNotes, noteQuarterNotes, cycleQuarterNotes, phaseOffsetCycles };
+        // The capped LFO advances at 50 Hz through continuous playback independently of tempo.
+        if (continuesSong)
+            return;
     }
     else
     {
-        previousSongSync.reset();
+        previousCappedSongBlock.reset();
     }
 
-    const auto cycles = phaseAtSongPosition + phaseOffsetCycles;
+    const auto cycles = quarterNotes / std::max (noteQuarterNotes, cappedQuarterNotes);
     const auto songPhase = twoPi * (cycles - std::floor (cycles));
     const auto drift = std::remainder (songPhase - lfo.getPhase(), twoPi) / twoPi;
 

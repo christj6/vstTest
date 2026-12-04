@@ -35,8 +35,8 @@ The checklist tracks individual fixes and their regression cases for steps 34aâ€
 - [x] **Reload a preset chosen again in the plug-in menu.** Choosing the same factory or user preset reloads its saved settings. Hosts can repeat their current program to keep the live settings. [Preset menu](../src/BoringSynthEditor.cpp#L185)
 - [x] **Show which preset actually loaded.** A failed load explains the error and restores the active preset in the menu. [Preset selection](../src/BoringSynthEditor.cpp#L231)
 - [x] **Notify the DAW when a preset is chosen from the menu.** Choosing a factory or user preset in the menu sends a program-change notification after it loads. [Preset selection](../src/BoringSynthEditor.cpp#L231)
-- [x] **Protect projects saved in a newer state format.** Opening a newer project cancels older import requests before the processor captures the current settings. A save preserves the original bytes both when the import is still running and when the switch to Imported is queued. [Project restore](../src/BoringSynthProcessor.cpp#L283)
-- [x] **Update the newer-project notice as edits are made (P2).** The menu clears the notice after an edit and restores it when the original settings are restored in the same open editor. [Preset display](../src/BoringSynthEditor.cpp#L225) Â· [Parameter notifications](../src/BoringSynthEditor.cpp#L328)
+- [x] **Protect projects saved in a newer state format.** Opening a newer project cancels older import requests before the processor captures the current settings. A save preserves the original bytes both when the import is still running and when the switch to Imported is queued. [Project restore](../src/BoringSynthProcessor.cpp#L310)
+- [x] **Update the newer-project notice as edits are made (P2).** The menu reflects edits during startup and while open, and restores the notice if the settings return to their original values. The processor tracks automation throughout the editor's lifetime. [Preset display](../src/BoringSynthEditor.cpp#L222) Â· [Parameter notifications](../src/BoringSynthProcessor.cpp#L253)
 - [x] **Notify the DAW when saving a new user preset changes programs (P2).** A successful save from a factory preset reports the switch to `(User preset)` once. [Program selection on save](../src/PresetManager.cpp#L131)
 - [x] **Disable Position controls for single-frame imports.** Imported enables Position and its envelope controls once its table has several frames. [Waveform controls](../src/BoringSynthEditor.cpp#L336)
 
@@ -50,7 +50,7 @@ The checklist tracks individual fixes and their regression cases for steps 34aâ€
 - [x] **Report the remaining tail when Amp Release is shortened.** Each block updates the longest release still sounding. The reported tail covers that release and the current Amp Release setting. [Host tail length](../src/BoringSynthProcessor.cpp#L166)
 - [x] **Make long, shallow decays reach sustain.** The shared envelope counts samples through its decay so that a 10-second decay reaches 99% sustain on schedule at 44.1 kHz. [Decay calculation](../src/Envelope.h#L103)
 - [x] **Apply the 50 Hz synced LFO limit at steady tempos during playback.** At 1/32 and a steady 600 BPM, the LFO advances at 50 Hz and uses that rate to follow the song position across block sizes. [Transport sync](../src/Synth.cpp#L183)
-- [x] **Keep the capped LFO in phase across tempo changes (P3).** At 1/32, changing from 375 to 600 BPM during continuous playback keeps the 50 Hz tremolo in phase. A transport seek still fades to the new song position. [Transport sync](../src/Synth.cpp#L183)
+- [x] **Keep the capped LFO in phase across tempo changes (P3).** At 1/32, a step or ramp from 375 to 600 BPM keeps the 50 Hz tremolo in phase, even when the tempo changes inside a block. A transport seek still fades to the new song position. [Transport sync](../src/Synth.cpp#L211)
 
 ### Offline render and comparison tools
 

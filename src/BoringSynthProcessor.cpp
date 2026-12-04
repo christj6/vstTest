@@ -49,6 +49,9 @@ Transport readTransport (juce::AudioPlayHead* playHead)
         if (const auto quarterNotes = position->getPpqPosition())
             transport.songPositionQuarterNotes = *quarterNotes;
 
+        if (const auto samples = position->getTimeInSamples())
+            transport.songPositionSamples = *samples;
+
         transport.isPlaying = position->getIsPlaying();
     }
 
@@ -100,10 +103,15 @@ BoringSynthProcessor::BoringSynthProcessor()
     // By default the synth handles MIDI events up to 31 samples early to avoid tiny
     // render chunks. Rendering in chunks of any size keeps note timing sample-accurate.
     synth.setMinimumRenderingSubdivisionSize (1);
+
+    // Keep this listener for the processor's lifetime, including while the editor opens or closes.
+    addListener (&parameterRevision);
 }
 
 BoringSynthProcessor::~BoringSynthProcessor()
 {
+    removeListener (&parameterRevision);
+
     const juce::ScopedLock sl (wavetableSelectionLock);
     stopTimer();
 }
@@ -240,6 +248,12 @@ juce::ValueTree BoringSynthProcessor::copyProjectSettings()
     state.setProperty (stateVersionId, currentStateVersion, nullptr);
     presets.writeTo (state);
     return state;
+}
+
+void BoringSynthProcessor::ParameterRevision::audioProcessorParameterChanged (juce::AudioProcessor*, int, float)
+{
+    // JUCE forwards this after the parameter tree has marked its state for updating.
+    value.fetch_add (1, std::memory_order_release);
 }
 
 bool BoringSynthProcessor::hasPreservedNewerProject() const

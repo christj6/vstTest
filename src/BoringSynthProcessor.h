@@ -7,6 +7,7 @@
 #include "WavetableImporter.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <cstdint>
 
 // A synth that plays one waveform (sine, triangle, saw, square, one of its wavetables or one you load) at the pitch of each held key,
 // through an optional resonant filter (low-pass, high-pass or band-pass), shaped by an ADSR amp
@@ -71,6 +72,9 @@ public:
     // message when a newer project arrives.
     bool isKeepingNewerProject();
     juce::ChangeBroadcaster& getNewerProjectNotice() noexcept { return newerProjectNotice; }
+
+    // Goes up after each parameter change is ready for the saved state to read.
+    std::uint64_t getParameterRevision() const noexcept { return parameterRevision.value.load (std::memory_order_acquire); }
 
     const WaveformTables& getWaveformTables() const noexcept { return *waveformTables; }
 
@@ -154,6 +158,14 @@ private:
     juce::MemoryBlock newerProjectState;
     juce::ValueTree stateWhenNewerProjectArrived;
     juce::ChangeBroadcaster newerProjectNotice;
+
+    struct ParameterRevision : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override;
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+
+        std::atomic<std::uint64_t> value { 0 };
+    } parameterRevision;
 
     // Smoothed linearly in gain rather than in dB, because the minimum volume is a gain of
     // exactly 0, which multiplicative (dB-style) smoothing can never reach.

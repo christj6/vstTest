@@ -6,6 +6,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -33,7 +34,6 @@ class BoringSynthProcessor;
 // button's "loadWavetable", and the text beside it "wavetableStatus".
 class BoringSynthEditor  : public juce::AudioProcessorEditor,
                            private juce::ChangeListener,
-                           private juce::AudioProcessorListener,
                            private juce::Timer
 {
 public:
@@ -114,7 +114,7 @@ private:
     PresetMenu presetMenu;
     juce::TextButton saveButton { "Save..." };
     juce::StringArray userPresetNames; // as the menu lists them
-    std::atomic<bool> parameterEdited { false };
+    std::uint64_t displayedParameterRevision = 0;
 
     WavetableImporter& wavetableImporter;
     juce::TextButton loadWavetableButton { "Load wavetable..." };
@@ -147,8 +147,6 @@ private:
     void askToSavePreset();
     void savePreset (const juce::String& name);
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override;
-    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
     void timerCallback() override;
 
     void chooseWavetable();

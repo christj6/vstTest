@@ -870,6 +870,31 @@ void testCappedSyncAcrossTempoChanges()
     const auto changed = render ({ .events = heldNote, .setUp = setUp, .transport = changingTempo });
     check (largestDifference (steady, changed) < 1.0e-6, "a tempo change from 375 to 600 BPM keeps 50 Hz tremolo in phase");
 
+    constexpr int insideBlock = changeSample - 137;
+    const auto afterInsideBlock = hostPlaying (fasterTempo, startQuarterNotes + insideBlock / testSampleRate * (tempoAtLimit - fasterTempo) / 60.0);
+    const auto tempoChangesInsideBlock = [&] (int blockStart)
+    {
+        return blockStart < insideBlock ? beforeChange (blockStart) : afterInsideBlock (blockStart);
+    };
+    const auto stepped = render ({ .events = heldNote, .setUp = setUp, .transport = tempoChangesInsideBlock });
+    check (largestDifference (steady, stepped) < 1.0e-6, "a tempo step inside a block keeps capped tremolo in phase with only a beat position");
+
+    const auto rampingTempo = [&] (int blockStart)
+    {
+        constexpr double rampStart = 0.3, rampDuration = 0.4;
+        const auto seconds = blockStart / testSampleRate;
+        const auto rampElapsed = std::clamp (seconds - rampStart, 0.0, rampDuration);
+        const auto bpm = tempoAtLimit + (fasterTempo - tempoAtLimit) * rampElapsed / rampDuration;
+        const auto extraBeats = (fasterTempo - tempoAtLimit) / 60.0
+                              * (rampElapsed * rampElapsed / (2.0 * rampDuration) + std::max (0.0, seconds - rampStart - rampDuration));
+        auto position = beforeChange (blockStart);
+        position.setBpm (bpm);
+        position.setPpqPosition (*position.getPpqPosition() + extraBeats);
+        return position;
+    };
+    const auto ramped = render ({ .events = heldNote, .setUp = setUp, .transport = rampingTempo });
+    check (largestDifference (steady, ramped) < 1.0e-6, "a tempo ramp through many blocks keeps capped tremolo in phase with only a beat position");
+
     // Seek back while still capped, this time half a cycle away from uninterrupted playback.
     constexpr int seekSample = changeSample + 16 * 512;
     constexpr double seekQuarterNotes = 3.05;
@@ -895,6 +920,45 @@ void testCappedSyncAcrossTempoChanges()
     const auto alwaysSlower = render ({ .events = heldNote, .setUp = setUp, .transport = belowLimit });
     check (largestDifference (slowed, alwaysSlower, seekSample + 240) < 1.0e-6,
            "dropping below the LFO rate cap restores its phase on the note grid");
+}
+
+void testCappedSyncWithSongSamplePositions()
+{
+    constexpr double tempoAtLimit = 375.0, fasterTempo = 600.0;
+    constexpr double startQuarterNotes = 0.003 * tempoAtLimit / 60.0;
+    constexpr int songStartSample = 144, movedSamples = 137;
+    const auto beforeChange = hostPlaying (tempoAtLimit, startQuarterNotes);
+    const auto setUp = withSyncedLfo (thirtySecond, 100.0f, volume);
+    const auto steady = render ({ .events = heldNote, .setUp = setUp, .transport = beforeChange });
+
+    // Both block starts report 375 BPM, but a short tempo change inside the block advances the beat
+    // position. The unbroken sample timeline shows that playback did not jump.
+    const auto tempoPulse = [&](int blockStart)
+    {
+        auto position = beforeChange (blockStart);
+        if (blockStart >= changeSample)
+            position.setPpqPosition (*position.getPpqPosition() + movedSamples / testSampleRate * (fasterTempo - tempoAtLimit) / 60.0);
+        position.setTimeInSamples (songStartSample + blockStart);
+        return position;
+    };
+    const auto pulsed = render ({ .events = heldNote, .setUp = setUp, .transport = tempoPulse });
+    check (largestDifference (steady, pulsed) < 1.0e-6, "continuous song samples keep capped tremolo in phase when the tempo briefly changes inside a block");
+
+    // A forward seek while the tempo changes can look like continuous playback from beats alone.
+    constexpr auto changeSeconds = changeSample / testSampleRate;
+    const auto afterSeek = hostPlaying (fasterTempo, startQuarterNotes + changeSeconds * (tempoAtLimit - fasterTempo) / 60.0
+                                                      + movedSamples / testSampleRate * tempoAtLimit / 60.0);
+    const auto seekAndChangeTempo = [&](int blockStart)
+    {
+        const auto atDestination = blockStart >= changeSample;
+        auto position = atDestination ? afterSeek (blockStart) : beforeChange (blockStart);
+        position.setTimeInSamples (songStartSample + blockStart + (atDestination ? movedSamples : 0));
+        return position;
+    };
+    const auto sought = render ({ .events = heldNote, .setUp = setUp, .transport = seekAndChangeTempo });
+    const auto destination = render ({ .events = heldNote, .setUp = setUp, .transport = afterSeek });
+    check (largestDifference (sought, destination, changeSample + 240) < 1.0e-6,
+           "a seek during a tempo change still aligns capped tremolo to the destination");
 }
 
 //==============================================================================
@@ -1181,6 +1245,7 @@ void runLfoTests()
     testRetriggerWinsOverSync();
     testVeryFastSyncIsCapped();
     testCappedSyncAcrossTempoChanges();
+    testCappedSyncWithSongSamplePositions();
     testLfoShapesAreExactAwayFromJumps();
     testLfoShapesReachExactlyOne();
     testLfoJumpsTakeFiveMs();

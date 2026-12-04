@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <optional>
 
 namespace boringsynth
@@ -67,6 +68,7 @@ struct Transport
 {
     std::optional<double> tempoBpm;
     std::optional<double> songPositionQuarterNotes; // the song position at the block's first sample
+    std::optional<std::int64_t> songPositionSamples;
     bool isPlaying = false;
 };
 
@@ -121,15 +123,18 @@ private:
     // The host's tempo, or the last one it gave, or defaultTempoBpm if it never has.
     double tempoBpm = defaultTempoBpm;
 
-    struct SongSync
+    struct CappedSongBlock
     {
-        double nextQuarterNotes;
+        std::optional<std::int64_t> samplePosition;
+        double quarterNotes;
+        double quarterNotesPerSecond;
         double noteQuarterNotes;
-        double cycleQuarterNotes;
-        double phaseOffsetCycles;
+        int numSamples;
+
+        bool continuesInto (const CappedSongBlock& next, double currentSampleRate) const noexcept;
     };
 
-    std::optional<SongSync> previousSongSync;
+    std::optional<CappedSongBlock> previousCappedSongBlock;
 
     // How much of the LFO each destination gets (indexed by position in lfoDestinationNames): 1 for
     // the chosen one and 0 for the others, except while crossfading after the destination changes.
