@@ -1,291 +1,358 @@
 # BoringSynth
 
-A minimal VST3 instrument plug-in. Press a key and it plays a waveform (sine, triangle, saw, square or a wavetable that morphs between shapes) at that key's pitch, shaped over time by an ADSR envelope and, if you switch it on, a resonant filter (low-pass, high-pass or band-pass). An LFO can add vibrato, tremolo, a filter wobble or a sweep through a wavetable. By default, a note starts at full level and stops 5 ms after you release the key. Its window is suitably plain: JUCE's standard knobs, menus and tick boxes, in seven labelled groups, with a preset menu along the top. It can play up to 16 notes at once; a 17th takes over the voice of an earlier note, which fades out over 5 ms rather than clicking. The pitch wheel bends notes, the mod wheel can deepen the LFO, and the sustain pedal holds notes after you release the keys. Other MIDI controllers, including the sostenuto and soft pedals, are ignored.
+BoringSynth is a VST3 instrument with one oscillator per voice and up to 16 voices. Start with **Init** and play a key. You get a sine wave at the note's pitch, with instant attack and about 5 ms of release. The filter is off, the LFO depth is zero and velocity has no effect. The output is mono, with the same signal on both channels in stereo.
 
-It has thirty-three parameters. The plug-in's window shows them all, and your DAW can show them in its own controls too. All of them can be automated and are saved with your project. Drag the window's bottom-right corner to make it bigger or smaller (75 % to 200 %); your project remembers its size.
+[Build](#how-to-build-the-plug-in) · [Install](#how-to-install-the-plug-in) · [Controls](#controls) · [Import a wavetable](#importing-a-wavetable) · [Presets](#presets) · [Tests](#running-the-tests)
 
 ![The BoringSynth window: a preset menu and Save button along the top, then Global, Oscillator, Amp Envelope, Position Envelope, Filter Envelope, Filter and LFO groups of knobs, menus and tick boxes](docs/editor.png)
 
-Under the Waveform menu, a small picture shows one cycle of the waveform. On a wavetable, a marker along its bottom shows the position: while a note plays, where the newest note has got to, its envelope and the LFO included, and otherwise the Position knob's.
+## Controls
 
-Each knob shows its value underneath. Drag it up or down (or round), double-click it to go back to its default, or click the value to type one. LFO Rate is greyed out while LFO Sync is on, and LFO Sync Rate while it's off, since only one of them sets the LFO's speed. Position and its envelope are enabled when the selected waveform has several frames.
+The window shows all 33 parameters. Your DAW can automate them and save them with the project. Drag the bottom-right corner to resize the window from 75% to 200%. The project stores the size for the next time you open the window.
 
-- **Volume**, from -inf (silence) to +6 dB, default 0 dB. Changes glide over 20 ms, so fast moves and automation don't crackle.
-- **Velocity Sensitivity**, from 0 to 100 %, default 0 %. At 0 % every note plays at the same level however hard you hit the key. At 100 %, a note's level follows the standard General MIDI curve, (velocity / 127)², so velocity 64 is about 12 dB quieter. The hardest hit (velocity 127) is always full level. A note's level is set when it starts, so changing the sensitivity affects the next notes you play, not ones already sounding.
-- **Pitch Bend Range**, from 0 to 24 semitones, default 2. How far the pitch wheel bends notes, up or down. At 0 the wheel is ignored. Bends glide over 10 ms, so a keyboard that sends the wheel in coarse steps still bends smoothly. A note bent above half the sample rate (where it would distort) goes silent until it's bent back down.
-- **Waveform**: Sine (the default), Triangle, Saw, Square, one of eight wavetables, or one of your own. The built-in waveforms are matched in loudness. Every waveform is band-limited to keep high notes from picking up harsh, unrelated tones (aliasing). Changing it during a note fades to the new waveform over 10 ms rather than clicking. A wavetable is a stack of slightly different cycles, or frames, which **Wavetable Position** moves through:
-  - **Sine to Saw**: a plain sine at 0 %, getting brighter up to a saw at 100 %.
-  - **Pulse Width**: a square at 0 %, narrowing into a thin, nasal pulse.
-  - **Hard Sync**: a sine at 0 %, then the tearing sound of a wave cut off and restarted, up to 8 cycles at a time.
-  - **FM Sweep**: a sine at 0 %, then FM frozen into a wave, brighter and more metallic.
-  - **FM Hollow**: the same with only odd harmonics, for a hollow, woody tone.
-  - **Wavefold**: nearly a sine at 0 %, its peaks folding back on themselves more and more.
-  - **Formant**: a vowel-like hump of harmonics, sliding up from the fundamental.
-  - **Harmonics**: a single pure harmonic at a time, from the fundamental up to the 8th, each fading into the next.
-  - **Imported** plays a wavetable of your own. Use **Load wavetable...** at the top of the window. A successful load selects Imported even if the window closes. Loading a preset or project takes precedence over a pending import. The text beside the button shows the file name, progress, or the reason a load failed. A WAV, AIFF or FLAC file whose length is a whole number of 2048-sample frames, up to 256, is split into those frames, the usual format for wavetables. Other lengths up to 8192 samples are treated as one cycle. The importer refuses any other length. It removes each frame's DC offset and adjusts its gain toward the sine's loudness, limiting the peak to 3 times the sine's. If a frame doesn't start at zero, each note fades in over 5 ms so it doesn't click. Loading happens in the background, and a new table replaces the old one under notes already playing with a 10 ms crossfade. With nothing loaded, Imported plays a sine. The table is saved with your project, and in a preset you save, as the frames themselves, so it comes back even if the file has moved or gone (a 256-frame table adds about 2.8 MB). Opening a project without a table unloads the current one. A factory preset or a user preset without a table keeps it.
-- **Wavetable Position**, from 0 to 100 %, default 0 %. Where to read in a wavetable's frames, from the first to the last, blending the two either side. The built-in tables stay about equally loud across the knob. Imported frames can cancel as they blend. For example, a sine and an upside-down copy of it are silent halfway between the two. Changes glide over 20 ms, and apply to notes already playing; each new note starts at the current position. It does nothing to the four basic waveforms. Wavetables made of high harmonics, Formant especially, get quieter on the very highest notes, as those harmonics pass what the sample rate can hold.
-- **Position Attack, Position Decay, Position Sustain, Position Release, Position Env Amount**: an envelope that moves each note's Wavetable Position over time, starting afresh with every note. The amount runs from -100 to +100 % (default 0, no effect): at the envelope's peak, Position moves up (or, for negative amounts, down) by that share of the whole table, from where the knob puts it, holding still at the table's ends. The envelope's stages work like the amp envelope's, and default to a "pluck": an instant attack, a 300 ms decay to 0 % sustain, and a 300 ms release. It only shapes Position, so it doesn't decide how long a note lasts. Try FM Sweep with the knob at 0 % and an amount of +60 %, for a bright strike that settles to a sine; or a long attack, for a note that opens up as it's held. It adds to the LFO, if that's on Position too.
-- **Amp Attack, Amp Decay, Amp Sustain, Amp Release**: the envelope that shapes each note's level. Attack is how long a note takes to rise to full level (0 to 10 s, default 0: instant). Decay is how long it then takes to fall to the sustain level (5 ms to 10 s, default 200 ms). Sustain is the level it holds while the key is down (0 to 100 %, default 100 %). Release is how long it takes to fade out after the key is released (5 ms to 10 s, default 5 ms). The time knobs are skewed so their middle is half a second, giving most of their travel to short times. Changes apply to notes already playing; a change of sustain level glides over 20 ms, and a release already under way keeps the time it started with.
-- **Filter, Filter Type, Filter Cutoff, Filter Resonance, Filter Key Tracking**: a filter on each note. It's off by default; switching it on or off during a note crossfades over 10 ms. The type is Low-pass (the default), which removes frequencies above the cutoff (the classic synth "wah" when you sweep it); High-pass, which removes those below it, thinning the sound out; or Band-pass, which keeps a band around the cutoff and removes both sides, for a nasal, hollow sound. Changing the type during a note crossfades over 10 ms too. Cutoff runs from 20 Hz to 20 kHz (default 20 kHz, fully open). The knob gives you more room to adjust low cutoffs, reaching about 39 Hz a quarter of the way round and 632 Hz halfway. Resonance runs from 0 % (no peak) to 100 % (a +20 dB peak at the cutoff, for every type), default 0 %. Both glide over 20 ms when changed, so sweeps don't crackle, and every note starts with a clean filter. Key tracking (0 to 100 %, default 0 %) makes the cutoff follow the note you play: at 0 % the cutoff is the same for every note, so high notes sound duller than low ones; at 100 % it moves an octave for every octave you play, so every note keeps the same tone. The Cutoff knob sets the cutoff at middle C.
-- **Filter Attack, Filter Decay, Filter Sustain, Filter Release, Filter Env Amount**: a second envelope, which moves each note's cutoff over time, starting afresh with every note. The amount is in octaves, from -8 to +8 (default 0, no effect): at the envelope's peak, the cutoff moves up (or, for negative amounts, down) by that many octaves from where Cutoff and key tracking put it. The envelope's stages work like the amp envelope's, and default to a "pluck": an instant attack, a 300 ms decay to 0 % sustain, and a 300 ms release. Try an amount of +3 to +4 octaves with a low cutoff for the classic plucked or "squelchy" synth bass.
-- **Filter Velocity**, from 0 to 8 octaves, default 0 (velocity ignored). Makes softer notes darker: a note's cutoff is lowered by this many octaves times how far below full velocity it was played, so velocity 64 is lowered by about half the amount. The hardest hit (velocity 127) always gets the cutoff the knobs set, as with Velocity Sensitivity. It works on its own or together with Velocity Sensitivity, for notes that get both quieter and duller as you play softer. Each note keeps the velocity it started with. Turning up Filter Velocity while holding a softly played note with the filter on makes its cutoff glide down.
-- **LFO Rate, LFO Depth, LFO Destination, LFO Shape**: a low-frequency oscillator (a slow wave) that moves something about every note up and down. Rate runs from 0.05 to 20 Hz (default 5 Hz, a typical vibrato), on a knob whose middle is 1 Hz. Depth runs from 0 to 100 % (default 0 %, no effect); changes of depth glide over 20 ms. The destination is what it moves:
-  - **Pitch** (the default): vibrato, by up to 12 × depth² semitones either way: about half a semitone at 20 %, 3 semitones at 50 % and a full octave at 100 %.
-  - **Volume**: tremolo. The level swings between full and 1 − depth: at 50 % it dips to half level, at 100 % all the way to silence. It never goes above full level.
-  - **Filter Cutoff**: a filter "wobble", moving the cutoff by up to 4 × depth octaves either way: two octaves at 50 %, four at 100 %. It only does anything while the filter is on.
-  - **Position**: sweeps a wavetable, moving Wavetable Position by up to depth either way around the knob, and holding still at the table's ends. With both at 50 %, it crosses the whole table. It only does anything on a wavetable.
+Drag a knob vertically or horizontally, double-click to reset it, or click its value to type. **Include the unit when entering a time.** `250 ms` and `0.25 s` mean the same thing. Bare numbers mean seconds, so `250` reaches the 10-second limit. Frequencies default to Hz. For a 1,200 Hz cutoff you can type `1200`, `1.2k` or `1.2 kHz`. Check the readout after typing. A typo can set Volume to 0 dB or Release to 5 ms.
 
-  The shape is Sine (the default), Triangle, Saw or Square, and every shape swings exactly from −1 to 1, so depth means the same for each. The saw rises steadily, then drops; the square holds at the top, then the bottom. Their instant jumps would click on the volume or the cutoff, so each jump is a straight 5 ms ramp, as short as the shortest release; at fast rates that makes the square slightly trapezoidal. Changing the destination or the shape during a note crossfades over 10 ms. There's one LFO for every note, running all the time, so a note you play joins it wherever it has got to, in step with any notes already sounding.
-- **Mod Wheel LFO Depth**, from 0 to 100 %, default 0 % (the wheel ignored). How much the mod wheel adds to LFO Depth when it's fully up; halfway up adds half as much. So you can set the knob to no vibrato, or a little, and bring in more with the wheel as you play. The two together stop at 100 %. Wheel moves glide over 20 ms, like the knob, and the wheel works on any MIDI channel. MIDI "reset all controllers" puts it back down.
-- **LFO Retrigger**: off by default, when the LFO runs freely and a note joins it wherever it has got to. Switched on, every note you play starts the LFO again from the beginning of its cycle, so each note's vibrato (or tremolo, wobble or sweep) starts the same way. There's one LFO for all notes, so a new note restarts it for the notes already sounding too; the restart fades over 5 ms, so they don't jump.
-- **LFO Sync, LFO Sync Rate**: Sync is off by default, when the LFO's speed is LFO Rate, in Hz. Switched on, LFO Rate is ignored and one cycle of the LFO lasts the Sync Rate's note length at your DAW's tempo: 4/1 (four whole notes), 2/1, 1/1, 1/2., 1/2, 1/2T, 1/4., 1/4 (the default), 1/4T, 1/8., 1/8, 1/8T, 1/16., 1/16, 1/16T or 1/32, where "." is dotted (half as long again) and "T" a triplet (two thirds as long). They're note lengths, not bars: in 3/4 time, 1/1 lasts a bar and a third. With Retrigger off, the LFO follows the song's position while the song plays and your DAW supplies a position. This lines it up with the beat on each playback or export. A loop or jump fades it to the new position over 5 ms. While stopped or without a song position, it runs freely at the tempo. With Retrigger on, every note restarts the LFO at the synced speed. The LFO uses the last tempo your DAW gave it, or 120 BPM until it gets one. It never runs faster than 50 Hz, which only 1/32 above 375 BPM would.
+### Global and MIDI
+
+- **Volume** defaults to 0 dB. It goes up to +6 dB. The bottom setting (−60 dB internally) displays `-inf` and mutes the output. Gain changes glide over 20 ms.
+- **Velocity** in Global (Velocity Sensitivity in the DAW) sets how strongly the velocity at note-on affects that note's gain. At 0% (default), every strike gets the same gain. At 100%, gain is `(velocity / 127)²`, so velocity 64 is about 12 dB quieter than 127. Changing sensitivity affects new notes. Filter Velocity works independently.
+- **Bend Range** (Pitch Bend Range in the DAW) sets the wheel's travel in each direction, from 0 to 24 semitones (default 2). A new note starts at the current bend. Changes glide over 10 ms. At or above half the sample rate the oscillator goes silent, though the filter can still ring.
+
+**If a chord or filter sweep distorts, lower Volume in BoringSynth.** Each full-strength sine peaks at 0.1 before Volume. Eight aligned sines reach 0.8, but eight saws can already clip at 0 dB. The plug-in hard-clips the sum after Volume to the range −1 to +1. Turning down the DAW fader afterwards leaves that distortion in the sound.
+
+When all 16 voices are busy, a new note takes over an earlier voice. The old note normally fades out over 5 ms. Notes in release can still occupy voices.
+
+| MIDI input | What happens |
+|---|---|
+| Pitch wheel and sustain pedal (CC 64) | Each channel has its own bend and sustain. The pedal holds released keys until you lift it. |
+| Mod wheel (CC 1) | The last move on any channel sets one shared wheel value. Set **Mod Wheel** in the LFO section above zero to hear it. |
+| Reset All Controllers (CC 121) | Lifts sustain and centres pitch bend on that channel. Also resets the shared mod wheel. |
+| All Sound Off (CC 120) and All Notes Off (CC 123) | Both lift sustain and release notes on that channel using Amp Release. A long release can keep playing for seconds. |
+
+Other controllers, including sostenuto and soft pedal, have no assigned action. A host reset silences voices and their fades immediately.
+
+### Oscillator
+
+**Waveform** selects Sine (default), Triangle, Saw, Square, one of eight built-in wavetables or [Imported](#importing-a-wavetable). The built-in cycles are matched for average power. They can have different peaks and perceived loudness. Changing Waveform crossfades over 10 ms. Changing it again before the fade finishes can cause a jump.
+
+A wavetable holds a series of cycles called frames. **Position** (Wavetable Position in the DAW) runs from the first frame at 0% (default) to the last at 100%, blending neighbouring frames. A new note starts at the current setting. Held notes follow changes over 20 ms. Position and its envelope are enabled only for tables with more than one frame.
+
+| Wavetable | What changes as Position rises |
+|---|---|
+| Sine to Saw | A sine gradually turns into a saw. |
+| Pulse Width | A square narrows into shorter positive and negative pulses. |
+| Hard Sync | A sine fits more cycles into the same period, up to eight, restarting each period. |
+| FM Sweep | A sine gains a brighter, more metallic tone as the amount of frequency modulation in the stored wave increases. |
+| FM Hollow | A similar sweep using only odd harmonics. |
+| Wavefold | A nearly pure sine folds back on itself more and more. |
+| Formant | A group of strong harmonics moves up from the fundamental, giving a vowel-like sound. |
+| Harmonics | The sound moves from the fundamental to the eighth harmonic. The ends are pure. At intermediate positions up to three neighbouring harmonics can overlap. |
+
+**The picture shows one source cycle.** It uses the most detailed version of the table, scaled to the largest peak across its frames, before pitch-dependent filtering, the note's filter or volume changes. The marker follows the newest active note's Position, including its envelope and LFO, or the knob when idle. The display refreshes up to 30 times a second.
+
+To reduce aliasing, higher notes use versions of the waveform with fewer harmonics. The harmonic limit drops in octave steps. This can make bends change brightness abruptly and discard harmonics that would still fit below half the sample rate. Try Harmonics at 75% Position and 44.1 kHz. MIDI note 100 plays, but 101 is nearly silent. Its playback table keeps just four harmonics and the sound needs the sixth and seventh.
+
+### Envelopes
+
+Every note starts three independent envelopes. Attack rises to full level, decay falls to the sustain level, and release falls from the current level to zero when you let go of the key or lift the pedal. The stages are straight lines. Only the **Amp Envelope** determines how long the note lasts.
+
+| Control | Range | Amp default | Position and Filter defaults |
+|---|---|---|---|
+| Attack | 0–10 s | 0 ms | 0 ms |
+| Decay | 5 ms–10 s | 200 ms | 300 ms |
+| Sustain | 0–100% | 100% | 0% |
+| Release | 5 ms–10 s | 5 ms | 300 ms |
+
+The time knobs reach half a second at their midpoint. Changes apply to sounding notes, but a release already in progress keeps its original slope. While holding at sustain, a full-range change takes about 20 ms and smaller moves take less time. Attack and release times are approximate. At 96 kHz, a 10-second attack from silence or release from full level can take about 10.13 seconds.
+
+- **Amount** in Position Envelope (Position Env Amount) runs from −100% to +100% of the table, default 0%. The envelope and LFO add to the knob setting, then Position stops at either end. Try FM Sweep at 0% Position and +60% Amount for a bright strike that settles to a sine.
+- **Amount** in Filter Envelope (Filter Env Amount) runs from −8 to +8 octaves, default 0. With the filter on, try a low cutoff and +3 or +4 octaves for a plucked bass. Both Amount knobs glide over 20 ms.
+
+### Filter
+
+Each note has its own filter. **On** defaults to off. **Type** selects Low-pass (default), High-pass or Band-pass. Low-pass attenuates frequencies above the cutoff, High-pass attenuates those below it, and Band-pass attenuates both sides. Switching the filter on or off or changing its type crossfades over 10 ms.
+
+- **Cutoff** runs from 20 Hz to 20 kHz (default 20 kHz). It reaches about 39 Hz a quarter of the way round and 632 Hz halfway. Even at maximum cutoff the filter can change the sound. Untick **On** to bypass it.
+- **Resonance** runs from 0% (default) to 100%. At the cutoff, all three types have about −3 dB gain at minimum resonance and +20 dB at maximum. Cutoff and Resonance glide over 20 ms.
+- **Key Track** runs from 0% (default) to 100%. At 100%, cutoff moves an octave for every octave you play, relative to middle C (MIDI 60). It follows the key you struck and stays put during pitch bends and vibrato.
+- **Velocity** in Filter (Filter Velocity in the DAW) lowers cutoff by up to 8 octaves (default 0). The reduction is the setting times `1 − velocity / 127`. Velocity 64 gives about half the reduction and 127 gives none. This usually darkens a low-pass sound. With High-pass it lets more bass through. Each note remembers its velocity, so changing this knob affects held notes too.
+
+The synth limits cutoff to 20 Hz–20 kHz after key tracking and velocity, then again after adding the filter envelope and LFO. For example, start at 40 Hz with full tracking and play two octaves below middle C. The calculated 10 Hz becomes 20 Hz. A +2 octave envelope then takes it to 80 Hz. The filter also caps the result at 45% of the sample rate (19,845 Hz at 44.1 kHz).
+
+**Known issue with rapid bypass changes.** Switching the filter back on just after its fade-out can leave it ringing or reset it, depending on the host's block size. Even an otherwise ignored MIDI event can split the block and change the result.
+
+### LFO
+
+One low-frequency oscillator runs continuously and moves one **Destination** for all notes. **Rate** runs from 0.05 to 20 Hz, with 1 Hz at the midpoint and 5 Hz by default. **Depth** runs from 0% (default) to 100%.
+
+**Mod Wheel** (Mod Wheel LFO Depth in the DAW) sets how much a fully raised mod wheel adds, from 0% (default) to 100%. The combined depth stops at 100% and glides over 20 ms. In the table, `d` is the combined depth expressed as a fraction, so 50% means 0.5.
+
+| Destination | Effect | At 50% depth |
+|---|---|---|
+| Pitch (default) | Vibrato up to ±12 × d² semitones | ±3 semitones |
+| Volume | Tremolo between full gain and 1 − d | Half to full gain |
+| Filter Cutoff | Up to ±4 × d octaves while the filter is on | ±2 octaves |
+| Position | Up to ±d of the table on a multi-frame waveform | Sweeps the whole table from a centre setting of 50% |
+
+**Shape** selects Sine (default), Triangle, Saw or Square. At a steady rate the saw's drop and the square's edges are straight 5 ms ramps. Sudden rate changes can still cause jumps. Changing Shape or Destination crossfades over 10 ms.
+
+**Retrigger** is off by default, so a new note joins the current cycle. Turn it on to restart the shared LFO on every note, including for notes already sounding. The restart blends from the previous cycle for 5 ms, even after silence. The first part of a note can therefore depend on when you play it.
+
+**Sync** is off by default. Turn it on to use **Sync Rate** in place of Rate. One cycle lasts the chosen note length at the host tempo, up to a maximum of 50 Hz. The synth uses the last tempo the host supplied or 120 BPM until it gets one.
+
+- Sync Rate choices are `4/1`, `2/1`, `1/1`, `1/2.`, `1/2`, `1/2T`, `1/4.`, `1/4` (default), `1/4T`, `1/8.`, `1/8`, `1/8T`, `1/16.`, `1/16`, `1/16T` and `1/32`. A dot adds half the length. A triplet (`T`) lasts two thirds as long. A whole note (`1/1`) lasts four quarter notes in any time signature.
+- With Retrigger off, the LFO follows song position during playback when the host supplies it. A position correction fades in over 5 ms. When stopped or without a position, the LFO runs freely at the synced rate. With Retrigger on, notes restart the cycle at that rate.
+- At `1/32` the LFO reaches 50 Hz at 375 BPM. While capped, it keeps running at 50 Hz through continuous tempo changes. A detected seek can still move its phase.
+
+## Importing a wavetable
+
+Choose **Load wavetable...** and select a WAV, AIFF or FLAC file. The file loads in the background. The label beside the button shows the file name, a loading message or an error. A successful load selects **Imported** even if you closed the window. Loading a preset or restoring a project cancels a pending import. A new table crossfades in over 10 ms under held notes. With no table loaded, Imported plays a sine.
+
+The importer mixes the channels to mono and counts samples per channel. It applies these rules in order.
+
+1. A whole number of 2,048-sample frames, from 1 to 256, becomes that many frames. A 4,096-sample file gives two frames and an 8,192-sample file gives four.
+2. Other nonempty files up to 8,192 samples become one cycle, resampled to 2,048 points by linear interpolation.
+3. Other lengths are refused.
+
+For the most predictable results, supply **2,048 samples per cycle**. Reducing a longer cycle can fold high harmonics into the sound. The importer subtracts each frame's estimated mean and scales it towards the sine's average power, limiting the frame's peak to three times the sine's before band-limiting. Rounding errors can turn a constant offset into a strong DC signal. Remove DC before importing, especially on very quiet material.
+
+If any frame starts away from zero at any playback level (magnitude at least 0.0001), the whole table gets an extra 5 ms fade-in on each note. Starting more than 16 notes at the same instant can still cause a click.
+
+Frames can cancel as they blend. A sine and its inverted copy are silent halfway between them. Position uses fractional percentages even though the readout rounds to whole numbers. On a 256-frame table, the first frame, the midpoint between the first two frames and the second frame all read 0%.
 
 ## Presets
 
-The preset menu at the top of the window lists the factory presets, then your own:
+**Factory presets** are Init, Soft Pad, Pluck Bass, Squelch, Tremolo Organ, Wobble Bass, Vibrato Lead, Chopped Chords, Sub Bass, Hollow Reed, Sync Stab, Vowel Pad and Folded Bass. Try moving the mod wheel on Vibrato Lead. Chopped Chords pulses in sixteenths and restarts the pulse on each note.
 
-- **Factory presets**, built into the plug-in: **Init** (every setting at its default, the plug-in's first sound), Soft Pad, Pluck Bass, Squelch, Tremolo Organ, Wobble Bass, Vibrato Lead (move the mod wheel), Chopped Chords (in time with your song), Sub Bass (a pure sine), and four on wavetables: Hollow Reed, Sync Stab, Vowel Pad and Folded Bass. Your DAW also lists them as the plug-in's programs, followed by one more, **(User preset)**, which your DAW shows while you're on anything else, such as one of your own presets; choosing it changes nothing.
-- **Your presets**: **Save...** asks for a name and saves the current settings, asking first before replacing one with the same name. They're saved in `Documents\BoringSynth\Presets` (the folder is made when you first save one), one file per preset, named after it. To rename or delete one, rename or delete its file; the menu re-reads the folder each time it opens.
+**Save...** asks for a name and checks before replacing an existing preset. The plug-in removes characters it can't use in a file name. It saves user presets as `.xml` files in `BoringSynth/Presets` under your system's Documents folder. Rename or delete the files there to manage them. The menu reads the folder each time it opens. Parameters missing from older presets take their default values. The plug-in refuses presets with a newer format version.
 
-A preset file is the same as the settings the plug-in saves in your project: readable XML listing each parameter's value. A preset saved before a parameter existed loads with that parameter at its default. Your project also remembers which preset it was on. Your DAW's own preset system (FL Studio's `.fst` files, or `.vstpreset` in other hosts) works as well, since it saves the same settings.
+The menu keeps showing the last preset name after you turn a knob. **Choosing it again in the plug-in reloads its saved settings.** A host repeating the current program leaves edits alone. Hosts that show programs can list the factory presets and one extra entry, **(User preset)**. Choosing that entry loads nothing.
 
-A project saved by a newer version of BoringSynth isn't loaded, and the preset menu shows **(Project from a newer BoringSynth)**. Saving the project without changing anything keeps it as it was, ready for the newer version. Change anything first, and saving saves your new settings instead.
+### What happens to an imported table
 
-It's built with [JUCE](https://juce.com) 9.0.3 and CMake. The code is in `src`:
+| Action | Result |
+|---|---|
+| Save a project or user preset | Includes the loaded table's processed frames, even if a different waveform is selected. A 256-frame table adds about 2.8 MB. The original file can move or disappear. |
+| Load a project or preset with a table | Rebuilds the saved table before returning to the host. |
+| Load a project without a table | Clears the table. Imported plays a sine. |
+| Load a factory preset or a user preset without a table | Keeps the current table. A preset saved on Imported with no table can therefore sound different after you load a file. |
 
-| File | What it does |
-|------|--------------|
-| [`BoringSynthProcessor`](src/BoringSynthProcessor.cpp) | The plug-in itself: the audio callback, the Volume control, the output safety check, saving and loading settings, and its window |
-| [`BoringSynthEditor`](src/BoringSynthEditor.cpp) | The plug-in's window: a control for every parameter, laid out in groups |
-| [`Parameters`](src/Parameters.cpp) | Every parameter's ID, range, default and display text |
-| [`PresetManager`](src/PresetManager.cpp) | Loading and saving presets, and keeping track of the current one |
-| [`WavetableDisplay`](src/WavetableDisplay.cpp) | The small picture of the waveform in the window |
-| [`FactoryPresets`](src/FactoryPresets.cpp) | The built-in presets, from Init on |
-| [`Synth`](src/Synth.cpp) | JUCE's synthesiser, which turns MIDI into notes, with the sostenuto pedal switched off, plus the LFO every note shares |
-| [`SynthVoice`](src/SynthVoice.cpp) | One playing note: its pitch, pitch bend, vibrato, velocity, filter and amp envelope |
-| [`Envelope.h`](src/Envelope.h) | The ADSR envelope: a note's level over time |
-| [`Filter.h`](src/Filter.h) | The resonant state-variable filter |
-| [`Oscillator.h`](src/Oscillator.h) | The waveform itself, one sample at a time, read from a wave table |
-| [`Lfo.h`](src/Lfo.h) | The LFO's wave, one sample at a time, in any of the four shapes, with the saw's and square's jumps turned into 5 ms ramps |
-| [`Waveforms`](src/Waveforms.cpp) | The four basic waveforms' shapes and loudness matching, and the one set of tables every copy of the plug-in shares |
-| [`WavetableLibrary`](src/WavetableLibrary.cpp) | The built-in wavetables, each worked out from a formula |
-| [`WavetableImporter`](src/WavetableImporter.cpp) | Loads a wavetable from a file on a thread of its own, and shares it with the audio thread by reference count, freeing it once nothing holds it |
-| [`MultiFrameWaveTable`](src/MultiFrameWaveTable.cpp) | A waveform as a stack of frames, each a different cycle, band-limited on its own, read at a position that blends neighbouring frames; the four basic waveforms have one frame each |
-| [`BandLimitedWaveTable`](src/BandLimitedWaveTable.cpp) | A waveform as a ladder of wave tables with fewer and fewer high harmonics (built with an FFT), so each note reads one that doesn't alias |
-| [`WaveTable`](src/WaveTable.cpp) | One cycle of a waveform, stored as 2048 samples and read with interpolation; built once when the plug-in loads |
+If an embedded table is truncated or has an invalid frame count, the rest of the settings can still load. The table is cleared, the error appears by **Load wavetable...** and Imported plays a sine. The menu can still show the damaged preset as loaded.
 
-Before changing how it works, read [`docs/DESIGN.md`](docs/DESIGN.md). It covers how the pieces fit together, the identifiers that must never change, the real-time rules, and why the main decisions were made. The plan for what comes next is in [`docs/ROADMAP.md`](docs/ROADMAP.md), and the maths behind the sound (pitch, aliasing, band-limiting, RMS, the filter, the LFO) is explained in [`docs/MATH.md`](docs/MATH.md).
+### Reopening a project
+
+The project remembers the selected preset and the editor size. Loading a preset leaves the window size alone.
+
+If the project's plug-in state uses a newer format, BoringSynth keeps playing its current settings and the menu shows **(Project from a newer BoringSynth)**. When the parameters, preset identity and imported table match what was active when the warning appeared, saving returns the original plug-in data unchanged. Resizing the window alone does not count as an edit.
+
+**Saving with different settings replaces the newer plug-in data.** Save a copy of the project if you want to keep both. Returning the settings to their original values before saving restores the warning and the original data.
 
 ## How to build the plug-in
 
 ### 1. Install the tools
 
-You need:
+Install [Git](https://git-scm.com/downloads), [CMake](https://cmake.org/download/) 3.22 or later and a C++20 compiler. The [Visual Studio 2026 generator](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2018%202026.html) needs CMake 4.2 or later.
 
-- **Git**: https://git-scm.com/downloads
-- **CMake** 3.22 or later for Visual Studio 2022, macOS or Linux. Visual Studio 2026 needs CMake 4.2 or later. On Windows, choose the option to add CMake to the PATH during installation. [Download CMake](https://cmake.org/download/).
-- **A C++ compiler**:
-  - **Windows:** [Visual Studio](https://visualstudio.microsoft.com/) 2022 or later. The free Community edition is fine. In the Visual Studio Installer, tick the **Desktop development with C++** workload.
-  - **macOS:** Xcode from the App Store, then run `xcode-select --install` in Terminal.
-  - **Linux:** see [Building on Linux](#building-on-linux) below.
+- **Windows** — Install [Visual Studio](https://visualstudio.microsoft.com/) 2022 or 2026 with the **Desktop development with C++** workload. Add CMake to PATH during installation.
+- **macOS** — Install Xcode and open it to finish setup.
+- **Linux** — The [Ubuntu example](#building-on-linux) below includes the compiler and build dependencies.
 
-To check that Git and CMake are installed, open a terminal (PowerShell on Windows, Terminal on macOS) and run:
+Check that these commands print version numbers in PowerShell or Terminal.
 
-```bash
+```sh
 git --version
 cmake --version
 ```
 
-Both should print a version number.
-
 ### 2. Download the code
 
-JUCE is included as a git submodule, which is a link to JUCE's own repository. The `--recursive` option downloads it too. JUCE is large, so this can take a few minutes.
+Clone with the JUCE submodule.
 
-```bash
+```sh
 git clone --recursive https://github.com/christj6/vstTest.git
 cd vstTest
 ```
 
-If you already cloned without `--recursive`, the `libs/JUCE` folder will be empty. Fix that with:
+If you already cloned the repository and `libs/JUCE` is empty, run this from the repository root.
 
-```bash
+```sh
 git submodule update --init --recursive
 ```
 
 ### 3. Build
 
+Run the commands for your system from the repository root. The first time you run CMake, it also builds JUCE's helper tools. The examples use a multi-configuration build so you can substitute `Debug` for `Release` when debugging.
+
 #### Building on Windows
 
-Run these from the `vstTest` folder:
-
-```bash
-cmake -B build
+```powershell
+cmake -S . -B build
 cmake --build build --config Release --target BoringSynth_VST3
 ```
 
-The first command generates a Visual Studio project in the `build` folder. It takes a few minutes the first time. The second command compiles the plug-in.
-
-The finished plug-in is at:
-
-```
-build\BoringSynth_artefacts\Release\VST3\BoringSynth.vst3
-```
-
-If you'd rather work in the Visual Studio IDE, open the solution file in the `build` folder after the first command (`BoringSynth.slnx` with Visual Studio 2026, `BoringSynth.sln` with Visual Studio 2022), choose **Release** in the toolbar, and build the **BoringSynth_VST3** project.
+With the Visual Studio generator, you can also open the solution in `build` and build **BoringSynth_VST3** in **Release**. To select a [generator](https://cmake.org/cmake/help/latest/manual/cmake-generators.7.html) explicitly, add `-G "Visual Studio 17 2022"` or `-G "Visual Studio 18 2026"` to the first command in a fresh build directory.
 
 #### Building on macOS
 
-> Not yet tested on macOS. These are the standard JUCE/CMake steps.
+These [Xcode](https://cmake.org/cmake/help/latest/generator/Xcode.html) steps haven't been tested for BoringSynth. The architecture list requests a universal build for Apple Silicon and Intel. Omit the `-D` option to use the [default architecture](https://cmake.org/cmake/help/latest/variable/CMAKE_OSX_ARCHITECTURES.html).
 
-```bash
-cmake -B build -G Xcode -D"CMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+```sh
+cmake -S . -B build -G Xcode -D"CMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 cmake --build build --config Release --target BoringSynth_VST3
 ```
-
-The plug-in is at `build/BoringSynth_artefacts/Release/VST3/BoringSynth.vst3`. You can also open `build/BoringSynth.xcodeproj` in Xcode and build the **BoringSynth_VST3** target there.
 
 #### Building on Linux
 
-> Not yet tested on Linux. These are the standard JUCE/CMake steps for Ubuntu.
+These Ubuntu steps haven't been tested for BoringSynth. Package names vary by distribution. See `libs/JUCE/docs/Linux Dependencies.md` in the clone for JUCE's list. This project disables JUCE's browser and curl support.
 
-Install a compiler, the build tools, and the libraries JUCE needs:
-
-```bash
+```sh
 sudo apt update
-sudo apt install build-essential ninja-build libasound2-dev libjack-jackd2-dev ladspa-sdk libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev
-```
-
-The package list comes from JUCE's [`docs/Linux Dependencies.md`](libs/JUCE/docs/Linux%20Dependencies.md). Package names can differ on other distributions.
-
-Then build:
-
-```bash
-cmake -B build -G "Ninja Multi-Config"
+sudo apt install git cmake build-essential ninja-build pkg-config libasound2-dev \
+    libjack-jackd2-dev ladspa-sdk libfontconfig1-dev libfreetype-dev libx11-dev \
+    libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+    libxrender-dev libxi-dev
+cmake -S . -B build -G "Ninja Multi-Config"
 cmake --build build --config Release --target BoringSynth_VST3
 ```
 
-The plug-in is at `build/BoringSynth_artefacts/Release/VST3/BoringSynth.vst3`.
+## How to install the plug-in
 
-### Debug vs. Release
+The build leaves the plug-in in `build/BoringSynth_artefacts/Release/VST3/BoringSynth.vst3`. Copy the **whole bundle** to a [VST3 location](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical+Documentation/Locations+Format/Plugin+Locations.html) your DAW scans. On Windows the bundle is a folder. Copying just the binary inside it leaves files behind.
 
-Replace `Release` with `Debug` in the build command for a build that is easier to step through in a debugger, but slower. The output then goes to `build/BoringSynth_artefacts/Debug/...` instead.
+| System | Example VST3 folders |
+|---|---|
+| Windows (64-bit) | `C:\Program Files\Common Files\VST3` (usually requires administrator rights) |
+| macOS | `/Library/Audio/Plug-Ins/VST3` or `~/Library/Audio/Plug-Ins/VST3` |
+| Linux | `~/.vst3` |
+
+Rescan in your DAW. Look for **BoringSynth** under instruments or synths. Its vendor is **Jack**.
+
+For **FL Studio on Windows**, use the standard system folder above. Open **Options > File settings > Manage plugins** and run **Find installed plugins**. Enable **Verify plugins** to classify instruments and effects. [Image-Line's installation guide](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/basics_externalplugins.htm) lists the VST3 paths FL Studio scans.
+
+### Tip for development on Windows
+
+If you rebuild often, you can point a directory junction at the build output. Build the Release plug-in first. The destination in the system VST3 folder must be unused. From the repository root, run this once in an administrator PowerShell window.
+
+```powershell
+$bundle = (Resolve-Path -LiteralPath 'build\BoringSynth_artefacts\Release\VST3\BoringSynth.vst3').Path
+New-Item -ItemType Junction -Path 'C:\Program Files\Common Files\VST3\BoringSynth.vst3' -Target $bundle
+```
+
+Close any DAW or scanner that has the plug-in loaded before rebuilding. Rescan if the new build doesn't appear.
+
+## Troubleshooting
+
+- **Empty `libs/JUCE` folder.** Run `git submodule update --init --recursive` in the repository root.
+- **CMake can't find a C++ compiler on Windows.** Check the Visual Studio Installer for **Desktop development with C++** and make sure the CMake version supports your Visual Studio generator.
+- **The terminal doesn't recognise `cmake`.** Check PATH and reopen the terminal after installing CMake.
+- **The linker can't open the VST3 file.** Close the DAW or scanner and check that you can write to the build directory.
+- **The DAW can't find BoringSynth.** Check the complete bundle is in a VST3 folder the host scans, check its architecture and rescan.
+- **CMake reports a generator mismatch.** Configure in a fresh directory such as `build-vs` and use that directory in the build, test and output paths.
 
 ## Running the tests
 
-The `tests` folder has a small test program, `Tests`. Its render tests play MIDI into the plug-in's audio code and check what comes out. The note tests cover levels, silence for notes the sample rate can't represent, no NaN output, the sustain pedal, note timing, voice stealing (including the same voice stolen twice within 5 ms), and that the output doesn't depend on the host's block size. The control tests cover Volume, Velocity Sensitivity and pitch bend. The sound tests cover Waveform, Wavetable Position (Sine to Saw's ends, its glide, a new note starting in place, a stolen note fading out in place, and no dependence on the block size), the Position envelope, sample by sample through every stage, the amp envelope and the filter, including its key tracking, envelope and velocity amount. The LFO tests cover vibrato (its depth and rate), tremolo sample by sample, the filter wobble, sweeping a wavetable sample by sample, each shape, one LFO shared by every note and running between them, depth, destination and shape changes gliding, the mod wheel adding depth, retriggering, tempo sync (following the tempo, locking to the song, fading when it jumps), and block-size independence; that a restart or shape change part-way through a fade carries on from where the LFO had got to; and the LFO's shapes on their own, including that they swing exactly from -1 to 1 and that their jumps take 5 ms. Its parameter tests check that parameters keep the IDs saved projects rely on, and that the plug-in's settings survive saving and reloading. Its editor tests check that the plug-in's window opens, closes and opens again, and makes no difference to the sound; that every parameter has one control of the right kind, connected both ways and showing the parameter's value text; that the picture of the waveform draws it right way up, follows the waveform, the knob and the note playing, and keeps itself up to date; that the controls fit in the window without overlapping, at 75 %, 100 % and 200 %, and every row of groups ends at the same place; that the window resizes only between 75 % and 200 %, keeping its shape and drawing everything to scale; that it reopens at its size, which the project remembers (old projects open at 100 %, impossible sizes are brought within the limits) and presets leave alone; and that the preset menu works, and shows when a project from a newer version wasn't loaded. Its preset tests check the factory presets (Init sounds exactly like a new plug-in), saving and loading your own (in a temporary folder, never your Documents), presets from older versions and files that aren't presets, the preset saved with a project, projects from a newer version (kept as they were unless you change something), and the factory presets as programs (including choosing Init from the host after one of your own). Its import tests check how a file becomes frames (mixing channels, removing DC, the limits on loudness, and files refused), that a loaded table plays and crossfades in under a held note, that notes on a table not starting at zero don't click, that a replaced table is kept while a note that played it sounds, or until the audio has picked up the new one, then freed, that replacing tables while notes are being stolen and released stays clean, and that a table comes back with a project or preset (even once its file is gone), unloads with a project that has none, and is refused, saying why, if it's been damaged. Its render tool tests check that `--render` writes exactly what the plug-in plays, follows the MIDI file's tempo changes as a host would, carries on until a long release has finished, and refuses files, presets or parameters it doesn't know. Its reference render tests check that `--compare` passes an unchanged render and fails a changed one, or one changed by more than the tolerance given. Its oscillator tests check the wave tables and oscillator on their own, against `std::sin` and for aliasing, so any loss of accuracy shows up as a number, that a table of several frames band-limits each on its own and blends neighbouring ones, that every built-in wavetable keeps its loudness, starts at zero and doesn't alias at any position and has the harmonics its name promises, and that every copy of the plug-in shares one set of tables. Its envelope tests check each stage of the envelope sample by sample, including the cases that would click. Its filter tests check each filter type's frequency response against the textbook one, its resonance, and that it stays stable however fast it's swept. Build it and run it with CTest, which comes with CMake:
+After configuring the build, run these commands from the repository root.
 
-```bash
+```sh
 cmake --build build --config Release --target Tests
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-It prints `PASS` or `FAIL` for each check. CTest reports the whole program as failed if any check fails. Run the tests after every change to the plug-in.
+The [Tests target](tests/CMakeLists.txt) builds the processor and editor directly into one console app. CTest runs that app. Testing the packaged VST3 in a host is a separate check. Run `./build/tests/Tests_artefacts/Release/Tests` directly to see individual `PASS` and `FAIL` lines. On Windows the executable has a `.exe` extension.
+
+| Tests | Examples of what they check |
+|---|---|
+| [Notes](tests/NoteTests.cpp), [controls](tests/ControlTests.cpp), [sound](tests/SoundTests.cpp) | MIDI timing, pedals, stealing voices, pitch bend, velocity, envelopes, filter modulation and matching renders across selected block sizes |
+| [LFO](tests/LfoTests.cpp), [oscillator](tests/OscillatorTests.cpp), [envelope](tests/EnvelopeTests.cpp), [filter](tests/FilterTests.cpp) | Shapes, timing, sync, selected harmonics, frame blends, frequency response and stability during sweeps |
+| [Parameters](tests/ParameterTests.cpp), [editor](tests/EditorTests.cpp), [presets](tests/PresetTests.cpp) | Saved IDs and values, control connections, resizing, preset selection and newer project formats |
+| [Import](tests/ImportTests.cpp) | Sample files, channel mixing, levels, crossfades, table lifetime, recovery from damaged project data and restoring embedded frames |
+| [Render tool](tests/RenderTool.cpp), [reference render](tests/ReferenceRender.cpp) | MIDI timing and tempo changes, render tails, output files, numeric arguments and comparison tolerances |
+
+The [roadmap](docs/ROADMAP.md#next) lists known cases outside those checks, including possible heap allocations during voice stealing and long SysEx messages.
 
 ### Checking that a change doesn't alter the sound
 
-The test program can also record a fixed three-second render, and later compare against it. It plays chords, pitch bends, the sustain pedal and notes from very low to very high, with default settings and then with velocity sensitivity, a wider bend range and volume automation: the sound every new feature has to keep at its defaults. (The filter, envelopes and LFO are checked by their own tests rather than by this render.) Record before making a change:
+Before changing the code, record a reference. This replaces any existing file at the given path.
 
-```bash
-build/tests/Tests_artefacts/Release/Tests --record build/reference.bin
+```sh
+./build/tests/Tests_artefacts/Release/Tests --record build/reference.bin
 ```
 
-Then make the change, rebuild, and compare:
+Make the change, rebuild **Tests** and compare.
 
-```bash
-build/tests/Tests_artefacts/Release/Tests --compare build/reference.bin
+```sh
+./build/tests/Tests_artefacts/Release/Tests --compare build/reference.bin
 ```
 
-It reports, for each part of the render, either `identical` or the largest difference in dBFS. A change meant to keep the sound the same (a refactor, a new feature at its default setting) should be identical, or within a tiny amount when the change is meant to be inaudible. Any difference makes it exit with a failure, so a script can rely on it; to allow a tiny one, give the largest allowed difference in dBFS after the file name:
+The [reference](tests/ReferenceRender.cpp) contains three 3-second renders at 48 kHz. All play the same notes, bends and pedal events. The first uses default settings. The other two use 60% velocity sensitivity and a 5-semitone bend range, with blocks of 512 and 64 samples. Only the 64-sample run applies the volume change. The scheduled sample (44,800) falls inside a 512-sample block, and the tool checks only block starts.
 
-```bash
-build/tests/Tests_artefacts/Release/Tests --compare build/reference.bin -120
+The comparison reports the largest difference in each section and exits with a failure on any difference. To allow a maximum absolute difference of −120 dBFS, use the following command.
+
+```sh
+./build/tests/Tests_artefacts/Release/Tests --compare build/reference.bin -120
 ```
 
-The recording is only valid on the machine and build that made it, so it lives in `build/` and isn't committed.
+Compare builds on the same machine with the same toolchain and configuration. Keep the local recording in `build/` and out of Git.
 
 ### Checking that a change doesn't slow it down
 
-The test program can also time the plug-in, playing through the same audio callback a DAW calls:
-
-```bash
-build/tests/Tests_artefacts/Release/Tests --benchmark
+```sh
+./build/tests/Tests_artefacts/Release/Tests --benchmark
 ```
 
-The benchmark reports how many times faster than real time the plug-in runs and how much of each audio block's time budget it uses. It measures eleven cases. One has no notes playing. The other ten each play 16 notes with these settings.
-
-- Sine with no modulation.
-- Sine to Saw with Position fixed at 50 %, swept by the LFO or swept by the Position envelope.
-- Saw with the pitch wheel moving or with vibrato.
-- Saw through the filter with a fixed cutoff, a moving cutoff knob, the filter envelope or the LFO moving the cutoff.
-
-Use the Release build and compare runs on the same computer. The numbers vary by machine and by a few percent between runs.
+The [benchmark](tests/Benchmark.cpp) measures 11 cases, one idle and ten with 16 notes. They cover sine, saw, wavetable position, pitch changes and filter sweeps. Each case renders about 30 seconds at 48 kHz in 512-sample blocks. The figures use the fastest of three runs and report average time per block. Individual blocks can take longer. Compare Release builds on the same computer under similar load.
 
 ### Looking at the window without a DAW
 
-The test program can draw the plug-in's window to a PNG file, which is how [`docs/editor.png`](docs/editor.png) is made. Run it again after changing the layout. Add a display scale after the file name (`2`, say) to see the window as a high-DPI display shows it, at 200 %, and a factory preset's name after that to see it on that preset:
-
-```bash
-build/tests/Tests_artefacts/Release/Tests --snapshot docs/editor.png
+```sh
+./build/tests/Tests_artefacts/Release/Tests --snapshot build/editor.png
+./build/tests/Tests_artefacts/Release/Tests --snapshot build/pad.png 2 "Soft Pad"
 ```
 
-### Reproducing what you heard in your DAW
+The [snapshot tool](tests/EditorTests.cpp) replaces the named PNG. The first example draws the default window, as in [the screenshot above](docs/editor.png). The second uses a display scale of 2 and a factory preset. To refresh the repository screenshot after a layout change, use `docs/editor.png` as the first command's output path.
 
-The test program can play a MIDI file through the plug-in with one of its factory presets, and write what comes out to a WAV file (44.1 kHz, 32-bit float). Export the notes from your DAW as a MIDI file, then:
+### Rendering a MIDI file without a DAW
 
-```bash
-build/tests/Tests_artefacts/Release/Tests --render notes.mid out.wav "Chopped Chords"
+```sh
+./build/tests/Tests_artefacts/Release/Tests --render notes.mid out.wav "Chopped Chords"
+./build/tests/Tests_artefacts/Release/Tests --render notes.mid bass.wav "Pluck Bass" filterCutoff=1500 lfoDepth=50
 ```
 
-The host follows the MIDI file's tempo from the start of the song and works out tempo and beat position at each block. In SMPTE-timed files, timecode sets the note timing and tempo events set the beat grid for the synced LFO. At the latest end-of-track, the renderer releases any remaining notes, including those held by sustain. The WAV carries on for the preset's release time plus a quarter second, with a one-second minimum. The output path must identify a different file from the input MIDI.
+Provide your own MIDI file and use the exact name of a factory preset. The [renderer](tests/RenderTool.cpp) plays all tracks through one instance and replaces the output with a mono 44.1 kHz, 32-bit float WAV. The output must be a different file from the input. The renderer has no access to your DAW's mixer, effects or automation.
 
-After the preset's name, pass each override as `parameterId=number`. For knobs, give the value in the parameter's own units, as in `filterCutoff=1500 lfoDepth=50`. For menus, count from 0 in menu order (`waveform=2` selects Saw). For switches, use 0 for off and 1 for on (`lfoSync=1` turns sync on). Overrides and `--compare` tolerances require complete, finite numbers. [Parameter IDs and menu order](docs/DESIGN.md#permanent-identifiers).
+The renderer uses 512-sample blocks and follows the MIDI tempo map from 120 BPM unless the file specifies another tempo. In SMPTE files, timecode sets event timing and tempo events set the beat grid. At the latest end-of-track it releases remaining notes, including pedal-held ones. The WAV continues for the configured Amp Release plus 250 ms, with a minimum of one second.
 
-This tool helped track down a click heard in FL Studio. The render matched the recording to 0.99999, apart from FL's channel volume.
+Overrides set a fixed value before rendering. Use `parameterId=number` in the parameter's own units, including seconds for envelope times. Menu choices count from zero (`waveform=2` selects Saw). Switches use 0 for off and 1 for on. Overrides and comparison tolerances require complete, finite numbers. See [parameter IDs and menu order](docs/DESIGN.md#permanent-identifiers).
 
 ## Checking commits for secrets
 
-The repo includes a Git hook, [`.githooks/pre-commit`](.githooks/pre-commit), that scans each commit for secrets (API keys, tokens, private keys) with [gitleaks](https://github.com/gitleaks/gitleaks) and blocks the commit if it finds one. To use it, install gitleaks (Windows: `scoop install gitleaks`, macOS: `brew install gitleaks`), then turn the hook on once in your clone:
+To scan staged changes, install [Gitleaks](https://github.com/gitleaks/gitleaks) and enable the repository's [pre-commit hook](.githooks/pre-commit) once per clone.
 
-```bash
+```sh
 git config core.hooksPath .githooks
 ```
 
-If gitleaks reports something that isn't really a secret, see its documentation for how to allow it. If something real ever does reach GitHub, revoke or replace it right away. Removing it in a later commit doesn't help, because it stays in the history.
+The hook blocks the commit if Gitleaks is missing or the scan fails. If you already use custom Git hooks, check your existing `core.hooksPath` before replacing it.
 
-## How to install the plug-in
+If a credential reaches GitHub, [revoke or rotate it](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository) promptly. Deleting it in a later commit leaves the old copy in history.
 
-The build does not install the plug-in. Copy the whole `BoringSynth.vst3` folder (on Windows it's a folder, not a single file) to your system's VST3 folder:
+## Code guide
 
-| System  | VST3 folder |
-|---------|-------------|
-| Windows | `C:\Program Files\Common Files\VST3` (needs administrator rights) |
-| macOS   | `/Library/Audio/Plug-Ins/VST3` or `~/Library/Audio/Plug-Ins/VST3` |
-| Linux   | `~/.vst3` |
+BoringSynth uses [JUCE](https://juce.com) 9.0.3 and [CMake](CMakeLists.txt). Before changing the plug-in, read [DESIGN.md](docs/DESIGN.md) for the signal path, permanent identifiers and real-time rules. [MATH.md](docs/MATH.md) explains the calculations. [ROADMAP.md](docs/ROADMAP.md) tracks fixes and future work.
 
-Then rescan plug-ins in your DAW and look for **Jack > BoringSynth**. It's an instrument, so load it where you'd load a synth.
-
-**FL Studio on Windows:** FL only finds VST3 plug-ins in `C:\Program Files\Common Files\VST3`. Adding the build folder as a custom search path doesn't work, because FL only scans custom paths for VST2 plug-ins. Go to **Options > Manage plugins > Find installed plugins** to rescan.
-
-### Tip for development on Windows: link instead of copying
-
-If you're changing the code and rebuilding often, you can make a *junction* (a folder shortcut) in the VST3 folder that points at your build output. Then every rebuild shows up in your DAW without copying. Run this once in PowerShell **as administrator** (right-click PowerShell > Run as administrator), changing the second path to wherever you cloned the repo:
-
-```bash
-New-Item -ItemType Junction -Path "C:\Program Files\Common Files\VST3\BoringSynth.vst3" -Target "C:\path\to\vstTest\build\BoringSynth_artefacts\Release\VST3\BoringSynth.vst3"
-```
-
-Close the plug-in in your DAW before rebuilding, because Windows won't let the build overwrite a file that's in use. Rescan afterwards if the DAW doesn't pick up the change.
-
-## Troubleshooting
-
-- **`libs/JUCE` is empty, or CMake says it can't find `libs/JUCE`:** the submodule wasn't downloaded. Run `git submodule update --init --recursive`.
-- **`No CMAKE_CXX_COMPILER could be found` (Windows):** Visual Studio's C++ tools aren't installed. Open the Visual Studio Installer, click **Modify**, and tick **Desktop development with C++**.
-- **`'cmake' is not recognized`:** CMake isn't on your PATH. Reinstall it and choose the PATH option, or close and reopen the terminal after installing.
-- **The build fails with "cannot open file ... BoringSynth.vst3" or "access denied":** the plug-in is loaded in your DAW. Close it there (or close the DAW) and build again.
-- **The plug-in doesn't show up in the DAW:** check that the whole `BoringSynth.vst3` folder is in the VST3 folder listed above, then rescan.
-- **Weird errors after changing CMake settings or Visual Studio versions:** delete the `build` folder and run both commands again.
+| Source | Responsibility |
+|---|---|
+| [BoringSynthProcessor](src/BoringSynthProcessor.cpp) | Audio callback, Volume, output clipping, project state and selecting a finished import |
+| [BoringSynthEditor](src/BoringSynthEditor.cpp) | Window layout, controls, preset menu and file chooser |
+| [Parameters.h](src/Parameters.h) and [Parameters.cpp](src/Parameters.cpp) | Parameter IDs, ranges, defaults and value text |
+| [PresetManager](src/PresetManager.cpp) and [FactoryPresets](src/FactoryPresets.cpp) | Saving and loading user presets, built-in settings and the current preset |
+| [Synth](src/Synth.cpp) and [SynthVoice](src/SynthVoice.cpp) | MIDI, shared modulation, one playing note per voice and fades for stolen notes |
+| [Envelope](src/Envelope.h), [Filter](src/Filter.h) and [Lfo](src/Lfo.h) | Linear ADSR stages, resonant state-variable filter and LFO shapes |
+| [Oscillator](src/Oscillator.h) | Phase, pitch-dependent table selection and waveform crossfades |
+| [Waveforms](src/Waveforms.cpp) and [WavetableLibrary](src/WavetableLibrary.cpp) | Basic waves and built-in tables shared across plug-in instances |
+| [WavetableImporter](src/WavetableImporter.cpp) and [WavetableDisplay](src/WavetableDisplay.cpp) | File loading, embedded frames, table lifetime and the source preview |
+| [MultiFrameWaveTable](src/MultiFrameWaveTable.h), [BandLimitedWaveTable](src/BandLimitedWaveTable.cpp) and [WaveTable](src/WaveTable.h) | Frame blending, FFT filtering and interpolating samples within a cycle |
 
 ## Code style
 
-The code follows the [JUCE coding standards](https://juce.com/blog/coding-standards/).
+Follow the [JUCE coding standards](https://juce.com/blog/coding-standards/) with the project's extra blank line inside namespace braces.
