@@ -350,7 +350,6 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     // isn't left among them.
     wavetableImporter.readFrom (state, WavetableImporter::IfNoneSaved::clear);
     state.removeChild (state.getChildWithName (WavetableImporter::stateChildId), nullptr);
-    parameters.replaceState (state);
     presets.readFrom (state);
 
     // Projects saved before the window could be resized open it at its normal size. An open window
@@ -358,13 +357,22 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     editorScale = juce::jlimit (BoringSynthEditor::minScale, BoringSynthEditor::maxScale,
                                 (float) state.getProperty (editorScaleId, 1.0f));
 
+    // The preset and window size belong to the project, not the parameters, so they're kept out of the
+    // parameter tree, which user presets are saved from.
+    PresetManager::removeFrom (state);
+    state.removeProperty (editorScaleId, nullptr);
+
+    parameters.replaceState (state);
+
     // JUCE's on/off parameters keep whatever value a host last gave them: 0.22, say, which counts as
     // off. Restoring a state with one off then leaves 0.22 alone, as it already counts as off, and
     // the host reads back 0.22 rather than the 0 it saved. So set each one to exactly on or off.
+    // This only tidies a value the host already counts as the same, so the host isn't told: some hosts
+    // would mark the project as changed, or record automation, just from opening it.
     for (auto* parameter : getParameters())
         if (auto* toggle = dynamic_cast<juce::AudioParameterBool*> (parameter))
             if (const auto exact = toggle->get() ? 1.0f : 0.0f; parameter->getValue() != exact)
-                parameter->setValueNotifyingHost (exact);
+                parameter->setValue (exact);
 }
 
 float BoringSynthProcessor::getVolumeGain() const

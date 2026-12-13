@@ -172,6 +172,12 @@ void PresetManager::readFrom (const juce::ValueTree& state)
     setCurrentPreset (state.getProperty (presetNameId, "").toString(), (int) state.getProperty (factoryPresetId, -1));
 }
 
+void PresetManager::removeFrom (juce::ValueTree& state)
+{
+    state.removeProperty (presetNameId, nullptr);
+    state.removeProperty (factoryPresetId, nullptr);
+}
+
 std::unique_ptr<juce::XmlElement> PresetManager::createPresetXml() const
 {
     auto state = parameters.copyState();

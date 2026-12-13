@@ -2,6 +2,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
+
 namespace boringsynth
 {
 
@@ -32,6 +34,7 @@ public:
     {
         phase = 0.0;
         fadeRemaining = 0;
+        hasLimitedValue = false;
     }
 
     // Starts the wave again from newPhase (0 up to 2 pi; by default the beginning of its cycle),
@@ -40,6 +43,7 @@ public:
     {
         startFade (crossfadeSamples);
         phase = newPhase;
+        hasLimitedValue = false;
     }
 
     // How far through its cycle the wave is, from 0 up to 2 pi.
@@ -54,15 +58,21 @@ public:
 
         startFade (crossfadeSamples);
         shape = newShape;
+        hasLimitedValue = false;
     }
 
     // Returns the next value (-1 to 1) and moves the phase on by phaseDelta radians (2 pi times the
     // rate divided by the sample rate). The saw's and square's jumps take jumpSamples samples. LFO
     // rates are far below the sample rate, so wrapping the phase once is always enough.
+    //
+    // The ramps' width in phase depends on the rate, so a change of rate can land the phase somewhere
+    // else on a ramp, or put it on one. The wave therefore never moves faster than a ramp does: two
+    // (the whole range) in jumpSamples. At a steady rate nothing moves that fast except the ramps, which
+    // it leaves exactly as they are; after a sudden change of rate the wave glides there instead.
     float getNextSample (double phaseDelta, double jumpSamples) noexcept
     {
         const auto jumpWidth = phaseDelta * jumpSamples;
-        auto value = getValue (shape, phase, jumpWidth);
+        auto value = limitSlope (getValue (shape, phase, jumpWidth), jumpSamples);
 
         if (fadeRemaining > 0)
         {
@@ -136,6 +146,25 @@ private:
     int fadeRemaining = 0; // samples of it still to go
 
     float lastValue = 0.0f; // the value getNextSample last returned
+
+    // The current wave's last value after limitSlope, unless it has just started, restarted or changed
+    // shape, when the crossfade (if any) takes care of the jump instead.
+    float limitedValue = 0.0f;
+    bool hasLimitedValue = false;
+
+    float limitSlope (float value, double jumpSamples) noexcept
+    {
+        if (hasLimitedValue && jumpSamples > 0.0)
+        {
+            // A little more than a ramp's slope, so rounding never touches the ramps themselves.
+            const auto maxStep = (float) (2.0 * 1.001 / jumpSamples);
+            value = std::clamp (value, limitedValue - maxStep, limitedValue + maxStep);
+        }
+
+        limitedValue = value;
+        hasLimitedValue = true;
+        return value;
+    }
 
     // Begins fading out the wave as it is now. If a fade began on this same sample, it keeps fading
     // from that fade's outgoing wave, starting over: so a chord, whose notes each restart the LFO on

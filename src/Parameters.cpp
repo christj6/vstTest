@@ -3,6 +3,9 @@
 #include "Lfo.h"
 #include "Waveforms.h"
 
+#include <functional>
+#include <optional>
+
 namespace boringsynth
 {
 
@@ -16,11 +19,112 @@ juce::String secondsToText (float seconds, int)
                           : juce::String (seconds, 2) + " s";
 }
 
-// Accepts "250 ms", "0.25 s" or a plain number of seconds.
-float textToSeconds (const juce::String& text)
+// A unit typed after a number, and what the number is multiplied by to give the parameter's value. A
+// suffix of "" accepts a number on its own.
+struct Unit
+{
+    const char* suffix;
+    float scale;
+};
+
+using Parser = std::function<std::optional<float> (const juce::String&)>;
+
+// Reads a number followed by one of the units, ignoring case and spaces around the unit. Anything else,
+// including an empty box, a misplaced character or a number with no digits, gives nothing.
+std::optional<float> parseNumber (const juce::String& text, std::initializer_list<Unit> units)
 {
     const auto trimmed = text.trim();
-    return trimmed.endsWithIgnoreCase ("ms") ? trimmed.getFloatValue() / 1000.0f : trimmed.getFloatValue();
+    auto* start = trimmed.toRawUTF8();
+    auto* end = start;
+
+    if (*end == '+' || *end == '-')
+        ++end;
+
+    auto digits = 0;
+
+    for (; *end >= '0' && *end <= '9'; ++end)
+        ++digits;
+
+    if (*end == '.')
+        for (++end; *end >= '0' && *end <= '9'; ++end)
+            ++digits;
+
+    if (digits == 0)
+        return std::nullopt;
+
+    const auto number = juce::String (start, (size_t) (end - start)).getFloatValue();
+    const auto unit = juce::String (end).trim();
+
+    for (const auto& candidate : units)
+        if (unit.equalsIgnoreCase (candidate.suffix))
+            return number * candidate.scale;
+
+    return std::nullopt;
+}
+
+// A parameter whose typed values must parse completely. Text that doesn't leaves the value where it
+// was, rather than JUCE's usual reading of it as 0.
+template <typename Base>
+class TypedParameter  : public Base
+{
+public:
+    template <typename... Args>
+    explicit TypedParameter (Parser textParser, Args&&... args)
+        : Base (std::forward<Args> (args)...), parse (std::move (textParser))
+    {
+    }
+
+    float getValueForText (const juce::String& text) const override
+    {
+        if (const auto parsed = parse (text))
+            return this->convertTo0to1 (*parsed);
+
+        return static_cast<const juce::AudioProcessorParameter&> (*this).getValue();
+    }
+
+private:
+    Parser parse;
+};
+
+using FloatParameter = TypedParameter<juce::AudioParameterFloat>;
+
+// "250 ms" and "0.25 s" mean the same. A number on its own means milliseconds, as most times show.
+std::optional<float> textToSeconds (const juce::String& text)
+{
+    return parseNumber (text, { { "", 0.001f }, { "ms", 0.001f }, { "s", 1.0f } });
+}
+
+// "440", "440 Hz", "1.2k" and "1.2 kHz".
+std::optional<float> textToHertz (const juce::String& text)
+{
+    return parseNumber (text, { { "", 1.0f }, { "hz", 1.0f }, { "k", 1000.0f }, { "khz", 1000.0f } });
+}
+
+std::optional<float> textToPercent (const juce::String& text)
+{
+    return parseNumber (text, { { "", 1.0f }, { "%", 1.0f } });
+}
+
+std::optional<float> textToOctaves (const juce::String& text)
+{
+    return parseNumber (text, { { "", 1.0f }, { "oct", 1.0f } });
+}
+
+// "-inf" is the bottom of the range.
+std::optional<float> textToVolume (const juce::String& text)
+{
+    if (text.trim().equalsIgnoreCase ("-inf"))
+        return minVolumeDb;
+
+    return parseNumber (text, { { "", 1.0f }, { "db", 1.0f } });
+}
+
+std::optional<float> textToSemitones (const juce::String& text)
+{
+    if (const auto semitones = parseNumber (text, { { "", 1.0f }, { "st", 1.0f }, { "semitones", 1.0f } }))
+        return (float) juce::roundToInt (*semitones);
+
+    return std::nullopt;
 }
 
 std::unique_ptr<juce::AudioParameterFloat> makeTimeParameter (const char* id, const char* name,
@@ -29,13 +133,12 @@ std::unique_ptr<juce::AudioParameterFloat> makeTimeParameter (const char* id, co
     juce::NormalisableRange<float> range (minimumSeconds, maxEnvelopeSeconds);
     range.setSkewForCentre (envelopeKnobCentreSeconds);
 
-    return std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 },
-                                                        name,
-                                                        range,
-                                                        defaultSeconds,
-                                                        juce::AudioParameterFloatAttributes()
-                                                            .withStringFromValueFunction (secondsToText)
-                                                            .withValueFromStringFunction (textToSeconds));
+    return std::make_unique<FloatParameter> (textToSeconds,
+                                             juce::ParameterID { id, 1 },
+                                             name,
+                                             range,
+                                             defaultSeconds,
+                                             juce::AudioParameterFloatAttributes().withStringFromValueFunction (secondsToText));
 }
 
 // Frequencies under 1 kHz show in hertz ("440 Hz"), higher ones in kilohertz ("1.20 kHz").
@@ -45,13 +148,6 @@ juce::String hertzToText (float hertz, int)
                            : juce::String (hertz / 1000.0f, 2) + " kHz";
 }
 
-// Accepts "440 Hz", "1.2 kHz", "1.2k" or a plain number of hertz.
-float textToHertz (const juce::String& text)
-{
-    const auto trimmed = text.trim();
-    const auto isKilohertz = trimmed.endsWithIgnoreCase ("khz") || trimmed.endsWithIgnoreCase ("k");
-    return isKilohertz ? trimmed.getFloatValue() * 1000.0f : trimmed.getFloatValue();
-}
 
 } // namespace
 
@@ -62,26 +158,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         return value <= minVolumeDb ? juce::String ("-inf") : juce::String (value, 1);
     };
 
-    auto textToVolume = [] (const juce::String& text)
-    {
-        return text.trim().startsWithIgnoreCase ("-inf") ? minVolumeDb : text.getFloatValue();
-    };
-
     auto percentToText = [] (float value, int) { return juce::String (juce::roundToInt (value)); };
+
+    // A tenth of a percent, so neighbouring frames of even a 256-frame table read differently.
+    auto positionToText = [] (float value, int) { return juce::String (value, 1); };
 
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { volumeId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToVolume, juce::ParameterID { volumeId, 1 },
                                                              "Volume",
                                                              juce::NormalisableRange<float> (minVolumeDb, maxVolumeDb, 0.1f),
                                                              0.0f,
                                                              juce::AudioParameterFloatAttributes()
                                                                  .withLabel ("dB")
                                                                  .withStringFromValueFunction (volumeToText)
-                                                                 .withValueFromStringFunction (textToVolume)));
+));
 
     // Defaults to 0 %, which ignores velocity: the plug-in's behaviour before this existed.
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { velocitySensitivityId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { velocitySensitivityId, 1 },
                                                              "Velocity Sensitivity",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
                                                              0.0f,
@@ -90,7 +184,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                                                  .withStringFromValueFunction (percentToText)));
 
     // 0 ignores the pitch wheel.
-    layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { pitchBendRangeId, 1 },
+    layout.add (std::make_unique<TypedParameter<juce::AudioParameterInt>> (textToSemitones, juce::ParameterID { pitchBendRangeId, 1 },
                                                            "Pitch Bend Range",
                                                            0,
                                                            maxPitchBendRange,
@@ -108,7 +202,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // while the key is down, and a 5 ms fade on release. Decay only matters once Sustain is lowered.
     layout.add (makeTimeParameter (ampAttackId, "Amp Attack", 0.0f, 0.0f));
     layout.add (makeTimeParameter (ampDecayId, "Amp Decay", minDecaySeconds, 0.2f));
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ampSustainId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { ampSustainId, 1 },
                                                              "Amp Sustain",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
                                                              100.0f,
@@ -125,15 +219,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     juce::NormalisableRange<float> cutoffRange (minCutoffHz, maxCutoffHz);
     cutoffRange.setSkewForCentre (cutoffKnobCentreHz);
 
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { filterCutoffId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToHertz, juce::ParameterID { filterCutoffId, 1 },
                                                              "Filter Cutoff",
                                                              cutoffRange,
                                                              maxCutoffHz,
                                                              juce::AudioParameterFloatAttributes()
                                                                  .withStringFromValueFunction (hertzToText)
-                                                                 .withValueFromStringFunction (textToHertz)));
+));
 
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { filterResonanceId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { filterResonanceId, 1 },
                                                              "Filter Resonance",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
                                                              0.0f,
@@ -150,7 +244,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // How far the cutoff follows the note played: 0 % keeps it where the knob says for every note
     // (the behaviour before this existed); 100 % moves it an octave for every octave played.
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { filterKeyTrackingId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { filterKeyTrackingId, 1 },
                                                              "Filter Key Tracking",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
                                                              0.0f,
@@ -163,7 +257,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // effect, the behaviour before this existed.
     layout.add (makeTimeParameter (filterAttackId, "Filter Attack", 0.0f, 0.0f));
     layout.add (makeTimeParameter (filterDecayId, "Filter Decay", minDecaySeconds, 0.3f));
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { filterSustainId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { filterSustainId, 1 },
                                                              "Filter Sustain",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
                                                              0.0f,
@@ -179,7 +273,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         return (octaves > 0.0f ? "+" : "") + juce::String (octaves, 2) + " oct";
     };
 
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { filterEnvAmountId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToOctaves, juce::ParameterID { filterEnvAmountId, 1 },
                                                              "Filter Env Amount",
                                                              juce::NormalisableRange<float> (-maxFilterEnvOctaves, maxFilterEnvOctaves, 0.01f),
                                                              0.0f,
@@ -191,7 +285,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // velocity: the behaviour before this existed.
     auto velocityOctavesToText = [] (float octaves, int) { return juce::String (octaves, 2) + " oct"; };
 
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { filterVelocityId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToOctaves, juce::ParameterID { filterVelocityId, 1 },
                                                              "Filter Velocity",
                                                              juce::NormalisableRange<float> (0.0f, maxFilterVelocityOctaves, 0.01f),
                                                              0.0f,
@@ -201,16 +295,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     juce::NormalisableRange<float> lfoRateRange (minLfoRateHz, maxLfoRateHz);
     lfoRateRange.setSkewForCentre (lfoRateKnobCentreHz);
 
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { lfoRateId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToHertz, juce::ParameterID { lfoRateId, 1 },
                                                              "LFO Rate",
                                                              lfoRateRange,
                                                              defaultLfoRateHz,
                                                              juce::AudioParameterFloatAttributes()
                                                                  .withStringFromValueFunction ([] (float hertz, int) { return juce::String (hertz, 2) + " Hz"; })
-                                                                 .withValueFromStringFunction (textToHertz)));
+));
 
     // Defaults to 0 %, no effect: the behaviour before the LFO existed.
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { lfoDepthId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { lfoDepthId, 1 },
                                                              "LFO Depth",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f),
                                                              0.0f,
@@ -233,7 +327,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // With the mod wheel fully up, this much is added to LFO Depth. Defaults to 0 %, which ignores the
     // wheel: the behaviour before this existed.
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { modWheelLfoDepthId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { modWheelLfoDepthId, 1 },
                                                              "Mod Wheel LFO Depth",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f),
                                                              0.0f,
@@ -255,20 +349,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // Defaults to 0 %, the first frame: Sine to Saw's is a sine. It does nothing to a waveform of one
     // frame, so older projects sound as they did.
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { wavetablePositionId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { wavetablePositionId, 1 },
                                                              "Wavetable Position",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f),
                                                              0.0f,
                                                              juce::AudioParameterFloatAttributes()
                                                                  .withLabel ("%")
-                                                                 .withStringFromValueFunction (percentToText)));
+                                                                 .withStringFromValueFunction (positionToText)));
 
     // The Position envelope's shape defaults to the same "pluck" as the filter's: from the amount away
     // from the knob, back to it over 300 ms. It only matters once the amount is turned up, which
     // defaults to 0: no effect, the behaviour before this existed.
     layout.add (makeTimeParameter (positionAttackId, "Position Attack", 0.0f, 0.0f));
     layout.add (makeTimeParameter (positionDecayId, "Position Decay", minDecaySeconds, 0.3f));
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { positionSustainId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { positionSustainId, 1 },
                                                              "Position Sustain",
                                                              juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
                                                              0.0f,
@@ -279,7 +373,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // How far Position moves when the envelope is at its peak, as a share of the whole table. Negative
     // amounts move it down instead.
-    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { positionEnvAmountId, 1 },
+    layout.add (std::make_unique<FloatParameter> (textToPercent, juce::ParameterID { positionEnvAmountId, 1 },
                                                              "Position Env Amount",
                                                              juce::NormalisableRange<float> (-100.0f, 100.0f),
                                                              0.0f,

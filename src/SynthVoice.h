@@ -85,11 +85,18 @@ public:
     // Drops the current note and any stolen notes still fading on this voice.
     void reset();
 
+    // Whether the voice is making any sound: a note, or a stolen note still fading.
+    bool isSounding() const noexcept;
+
     // Where in a wavetable's frames the note last read, from 0 to 1, its envelope and the LFO included.
     float getLastPosition() const noexcept { return lastPosition; }
     double getRemainingReleaseSeconds() const noexcept { return ampEnvelope.getRemainingReleaseSeconds(); }
 
 private:
+    // References to the imported tables an oscillator may be reading, so they aren't freed under it: the
+    // one it's playing, and any it's still fading from. Null for built-in tables.
+    using HeldTables = std::array<ImportedTable::Ptr, Oscillator::maxFadingTables + 1>;
+
     // A note that was cut off while still sounding: most often because the voice was stolen for a
     // new note when all voices were busy. Instead of stopping dead, which clicks, it carries on
     // underneath the voice's new note, at its last pitch and level, and fades to silence.
@@ -105,7 +112,7 @@ private:
         float level;         // its level when it was cut off
         float gain;          // the fade, from 1 down to 0
         float gainStep;
-        ImportedTable::Ptr heldTable, heldPreviousTable; // the voice's, as its oscillator may read them
+        HeldTables heldTables; // the voice's, as its oscillator may read them
     };
 
     const WaveformTables& tables;
@@ -116,10 +123,13 @@ private:
     juce::SmoothedValue<float> wavetablePosition; // the knob, 0 to 1
     float lastPosition = 0.0f; // where the note last read, all included, for a note that's cut off
 
-    // References to the imported tables the oscillator may be reading, so they aren't freed under it: the
-    // one it's playing, and the one it may still be fading from. Null for built-in tables. Let go of when
-    // the note ends; the importer, holding them too, frees them, never this.
-    ImportedTable::Ptr heldTable, heldPreviousTable;
+    // The imported tables the oscillator may be reading. Let go of when the oscillator stops reading them
+    // or the note ends; the importer, holding them too, frees them, never this.
+    HeldTables heldTables;
+
+    // Whether the note has produced a sample yet. One cut off before then was never heard, so it needn't
+    // fade out.
+    bool hasRendered = false;
 
     // Moves the position up (or down) by positionEnvAmount at its peak. The envelope itself isn't
     // smoothed, so fast sweeps stay sharp; only the amount knob glides.

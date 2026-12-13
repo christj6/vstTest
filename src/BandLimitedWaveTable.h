@@ -32,6 +32,18 @@ public:
     // That level's number. It depends only on the pitch, so it's the same for every waveform.
     static int getLevelFor (double phaseDelta) noexcept;
 
+    // Two neighbouring levels to blend for a pitch, so brightness changes smoothly with pitch instead of
+    // in octave steps: `level` (getLevelFor) and the next darker one, darkerAmount of the way towards it.
+    // Both have every harmonic below Nyquist. darkerAmount is 1 where the pitch is about to reach the
+    // next darker level, and falls to 0 as the pitch drops to where the next richer level fits.
+    struct LevelBlend
+    {
+        int level = 0;
+        float darkerAmount = 0.0f;
+    };
+
+    static LevelBlend getLevelBlendFor (double phaseDelta) noexcept;
+
     // The most harmonics a level keeps: 1023 at level 0, then 512, 256 and so on down to 1.
     static int getHarmonicLimit (int level) noexcept;
 

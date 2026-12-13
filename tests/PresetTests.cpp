@@ -512,6 +512,24 @@ void testSubBass()
 
 } // namespace
 
+void testProjectDetailsStayOutOfPresets()
+{
+    // Reopen a project, choose Init and save a preset from it: the preset holds the sound only, not the
+    // project's preset name, factory preset or window size.
+    std::unique_ptr<juce::AudioProcessor> saved (createPluginFilter());
+    dynamic_cast<BoringSynthProcessor&> (*saved).getPresetManager().loadFactoryPreset (2);
+    juce::MemoryBlock state;
+    saved->getStateInformation (state);
+
+    std::unique_ptr<juce::AudioProcessor> reopened (createPluginFilter());
+    reopened->setStateInformation (state.getData(), (int) state.getSize());
+    auto& presets = dynamic_cast<BoringSynthProcessor&> (*reopened).getPresetManager();
+    presets.loadFactoryPreset (0);
+    const auto xml = presets.createPresetXml();
+    const auto leaked = xml == nullptr || xml->hasAttribute ("presetName") || xml->hasAttribute ("factoryPreset") || xml->hasAttribute ("editorScale");
+    check (! leaked, "a preset saved after reopening a project holds no project details");
+}
+
 void runPresetTests()
 {
     testFactoryPresetsAreValid();
@@ -528,6 +546,7 @@ void runPresetTests()
     testFactoryPresetsAsPrograms();
     testUserPresetThenInitProgram();
     testSubBass();
+    testProjectDetailsStayOutOfPresets();
 }
 
 } // namespace testing

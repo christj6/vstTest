@@ -115,7 +115,13 @@ $$h_\text{fit} = \left\lceil \frac{\pi}{\Delta} \right\rceil - 1$$
 
 and the note reads the richest level whose limit is no more than that. For A4 at 48 kHz, $\pi/\Delta = 54.5$, so 54 harmonics would fit; level 5 keeps 32, the most that's no more than 54. Its highest harmonic is at $32 \times 440 = 14{,}080$ Hz.
 
-The levels halve, so a note may lose up to half the harmonics that would fit: A4 misses harmonics 33 to 54 (14.5 to 23.8 kHz). That's the price of a small ladder. Those harmonics are faint (a saw's 40th is $\tfrac{1}{40}$ of its fundamental, −32 dB) and at the top of hearing.
+**Blending two levels.** Switching from one level to the next as the pitch rises would change the brightness in a step. Instead the note blends its level $k$ with the next darker one, $k+1$, both of which fit. With $x = \pi/\Delta$ the continuous number of harmonics that fit, $\ell_k$ level $k$'s limit and $u_k$ the limit of the next richer level ($\ell_{k-1}$, or $2\ell_0$ for level 0):
+
+$$y = y_k + w\,(y_{k+1} - y_k), \qquad w = \frac{u_k - x}{u_k - \ell_k}, \text{ limited to } 0 \ldots 1$$
+
+As the pitch rises, $x$ falls from $u_k$ to $\ell_k$ and $w$ rises from 0 to 1, so the note arrives at the next level already playing it: the harmonics between $\ell_{k+1}$ and $\ell_k$ fade out gradually. For A4 at 48 kHz, $x = 54.5$ between level 5's 32 and level 4's 64, so $w = 0.30$: harmonics 17 to 32 play at 70 %.
+
+A note can therefore lose more than half the harmonics that would fit: A4 misses harmonics 33 to 54 (14.5 to 23.8 kHz) and plays 17 to 32 softer. That's the price of a small ladder without aliasing. Those harmonics are faint (a saw's 40th is $\tfrac{1}{40}$ of its fundamental, −32 dB) and at the top of hearing.
 
 Each frame's ladder (see below) costs 11 levels × 2,049 samples × 4 bytes, about 90 KB. The four basic waveforms and the wavetables' 168 frames come to about 15 MB, built once and shared by every voice of every copy of the plug-in.
 
@@ -218,7 +224,7 @@ with $e_\text{amp}$ the amp envelope (0 to 1) and $g_\text{LFO}$ the LFO's tremo
 
 *`Envelope.h`*
 
-The amp and filter envelopes are **ADSR**: attack, decay, sustain, release, each stage a straight line. Each sample adds or subtracts a fixed step:
+The amp and filter envelopes are **ADSR**: attack, decay, sustain, release, each stage a straight line. Each stage counts its samples from where it started, in double precision, and moves by a fixed step per sample:
 
 | Stage | Step per sample |
 |---|---|
@@ -227,7 +233,9 @@ The amp and filter envelopes are **ADSR**: attack, decay, sustain, release, each
 | Sustain | 0, or gliding to a changed $S$ over 20 ms |
 | Release, from wherever the level is, to 0 over $R$ seconds | $-\dfrac{\text{level}}{R f_s}$ |
 
-The release step is worked out from the level the note is at when the key is let go, so the release always lasts exactly $R$ whatever stage it starts from. An attack or decay of 0 takes a single sample. The shortest release is 5 ms: short enough to sound instant, long enough not to click.
+Attack and release times are rounded to whole samples, so a stage takes exactly its time at any sample rate: a 10 s attack at 96 kHz is 960,000 samples. Adding a float step to the level on every sample instead drifts, to 972,847 samples there.
+
+The release step is worked out from the level the note is at when the key is let go, so the release always lasts exactly $R$ whatever stage it starts from. A decay of 0 takes a single sample, and so does an attack of 0 at note-on. Turning Attack down to 0 while a note is still rising finishes the rise at the 5 ms slope instead, so it doesn't jump. The shortest release is 5 ms: short enough to sound instant, long enough not to click.
 
 ## 8. The filter
 

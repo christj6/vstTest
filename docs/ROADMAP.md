@@ -69,32 +69,32 @@ Keep the [reference render](../README.md#checking-that-a-change-doesnt-alter-the
 
 ### 34f. Playback and MIDI
 
-- [ ] **Finish filter bypass when the mix reaches zero.** At 48 kHz, hold A4 with a 440 Hz low-pass and 100% resonance. Switch the filter off at sample 2,048 and on at 2,560. Compare 32- and 512-sample blocks, then repeat the 512-sample render with an ignored CC 7 at 2,528. All three renders should match sample for sample. [Filter switching](../src/SynthVoice.cpp#L331)
-- [ ] **Skip the fade-out of a voice stolen before its first sample.** Import one cosine cycle, set Attack to zero and start MIDI notes 50–65 together. Repeat with note 66 at the same instant. Both renders should start at zero. The 17-note case currently starts at +0.1. [Voice stealing](../src/SynthVoice.cpp#L197)
+- [x] **Finish filter bypass when the mix reaches zero.** At 48 kHz, hold A4 with a 440 Hz low-pass and 100% resonance. Switch the filter off at sample 2,048 and on at 2,560. Compare 32- and 512-sample blocks, then repeat the 512-sample render with an ignored CC 7 at 2,528. All three renders should match sample for sample. [Filter switching](../src/SynthVoice.cpp#L331)
+- [x] **Skip the fade-out of a voice stolen before its first sample.** Import one cosine cycle, set Attack to zero and start MIDI notes 50–65 together. Repeat with note 66 at the same instant. Both renders should start at zero. The 17-note case currently starts at +0.1. [Voice stealing](../src/SynthVoice.cpp#L197)
 - [ ] **Check for heap use inside the audio callback.** Source review found that JUCE clears and refills the voice-stealing array and copies long SysEx messages before ignoring them. Count allocations and frees on the first steal, repeated steals and long SysEx. Bring both counts to zero while preserving which voice gets stolen. [Audio callback](../src/BoringSynthProcessor.cpp#L175)
 
 ### 34g. Wavetable import
 
-- [ ] **Remove DC before matching the level.** Sum in double precision. A frame of 2,048 copies of `0.1f` currently becomes a constant −0.707. It should be silent. Also check a quiet sine on a large offset. [Frame processing](../src/WavetableImporter.cpp#L55)
+- [x] **Remove DC before matching the level.** Sum in double precision. A frame of 2,048 copies of `0.1f` currently becomes a constant −0.707. It should be silent. Also check a quiet sine on a large offset. [Frame processing](../src/WavetableImporter.cpp#L55)
 - [ ] **Filter long single cycles before downsampling.** A 5,120-sample cycle containing only harmonic 2,047 currently gains a strong fundamental. Check that conversion to 2,048 samples removes that harmonic without adding a low tone. [Resampling](../src/WavetableImporter.cpp#L38)
-- [ ] **Handle a failed audio read.** Check the decoder's return value. Simulate a failure after the file opens and verify that the error is shown and the previous table and Waveform stay selected. [File reading](../src/WavetableImporter.cpp#L22)
+- [x] **Handle a failed audio read.** Check the decoder's return value. Simulate a failure after the file opens and verify that the error is shown and the previous table and Waveform stay selected. [File reading](../src/WavetableImporter.cpp#L22)
 
 ### 34h. Presets
 
 - [ ] **Validate a user preset before changing the sound.** Truncate the embedded table in a saved preset. With Soft Pad playing and a different table loaded, try to load the damaged preset. Report failure and keep the current name, parameters and table. Keep partial recovery for damaged projects. [Preset loading](../src/PresetManager.cpp#L183) · [Table recovery](../src/WavetableImporter.cpp#L332)
 - [ ] **Make new presets recall the sound they saved.** Save Imported with no table, load a cosine and recall the preset. It should play the original sine. Decide how to mark an explicitly empty table and avoid embedding unrelated imports when saving Init. Preserve the [existing rule for older presets](DESIGN.md#decisions-and-why). [Preset saving](../src/PresetManager.cpp#L175)
-- [ ] **Keep project details out of preset XML.** Reopen a project, choose Init and save a new user preset. Check that `editorScale`, `presetName` and `factoryPreset` stay in the project only. [Project restore](../src/BoringSynthProcessor.cpp#L347)
+- [x] **Keep project details out of preset XML.** Reopen a project, choose Init and save a new user preset. Check that `editorScale`, `presetName` and `factoryPreset` stay in the project only. [Project restore](../src/BoringSynthProcessor.cpp#L347)
 
 ### 34i. Envelopes and LFO
 
-- [ ] **Count attack and release samples as decay already does.** At 96 kHz a 10-second attack or full-level release takes 972,847 samples. It should take 960,000. Check 44.1, 48, 96 and 192 kHz, including release from partway through attack. Report the remaining release directly from the count. [Envelope](../src/Envelope.h#L78) · [Tail estimate](../src/Envelope.h#L147)
-- [ ] **Restart the LFO from zero after silence.** With Retrigger on, a 1 Hz sine LFO and 100% pitch depth, compare isolated A4s after 250 and 750 ms of silence. The notes should match from their first sample. Keep the 5 ms fade when other notes are sounding. [Retrigger](../src/Synth.cpp#L119)
-- [ ] **Keep saw and square edges smooth when Rate changes.** At 48 kHz, change a square LFO from 1 to 20 Hz after 144 samples. It currently jumps from +1 to +0.06 in one sample. Check that the 5 ms ramp limits the step through a rate change. [LFO shape](../src/Lfo.h#L62)
+- [x] **Count attack and release samples as decay already does.** At 96 kHz a 10-second attack or full-level release takes 972,847 samples. It should take 960,000. Check 44.1, 48, 96 and 192 kHz, including release from partway through attack. Report the remaining release directly from the count. [Envelope](../src/Envelope.h#L78) · [Tail estimate](../src/Envelope.h#L147)
+- [x] **Restart the LFO from zero after silence.** With Retrigger on, a 1 Hz sine LFO and 100% pitch depth, compare isolated A4s after 250 and 750 ms of silence. The notes should match from their first sample. Keep the 5 ms fade when other notes are sounding. [Retrigger](../src/Synth.cpp#L119)
+- [x] **Keep saw and square edges smooth when Rate changes.** At 48 kHz, change a square LFO from 1 to 20 Hz after 144 samples. It currently jumps from +1 to +0.06 in one sample. Check that the 5 ms ramp limits the step through a rate change. [LFO shape](../src/Lfo.h#L62)
 
 ### 34j. Controls and waveforms
 
-- [ ] **Show enough digits for Position.** On a 256-frame table starting with a sine and its inverse, 0%, 0.196078% and 0.392157% all display as 0%. Give the sine, silence and inverted sine distinct readouts without changing the automation range. [Position text](../src/Parameters.cpp#L258)
-- [ ] **Make typed values predictable.** Explain that bare envelope times mean seconds. Check that `250` reaches the 10 s limit and that `250 ms` and `0.25 s` give the same quarter-second release. Invalid input should leave the last value alone. A typo currently sets Release to 5 ms or Volume to 0 dB. [Time entry](../src/Parameters.cpp#L20) · [Volume entry](../src/Parameters.cpp#L65)
+- [x] **Show enough digits for Position.** On a 256-frame table starting with a sine and its inverse, 0%, 0.196078% and 0.392157% all display as 0%. Give the sine, silence and inverted sine distinct readouts without changing the automation range. [Position text](../src/Parameters.cpp#L258)
+- [x] **Make typed values predictable.** Explain that bare envelope times mean seconds. Check that `250` reaches the 10 s limit and that `250 ms` and `0.25 s` give the same quarter-second release. Invalid input should leave the last value alone. A typo currently sets Release to 5 ms or Volume to 0 dB. [Time entry](../src/Parameters.cpp#L20) · [Volume entry](../src/Parameters.cpp#L65)
 - [ ] **Check all eight Harmonics stops.** The 31 intervals miss all six inner pure harmonics. Measure the spectrum at each seventh of the knob's travel at the richest level. Decide whether to use 36 frames for 35 intervals or describe the existing blend accurately. [Harmonics](../src/WavetableLibrary.cpp#L139) · [Endpoint test](../tests/OscillatorTests.cpp#L799)
 
 ### 34k. Decisions and documentation
@@ -104,6 +104,15 @@ Keep the [reference render](../README.md#checking-that-a-change-doesnt-alter-the
 - [ ] **Settle what All Sound Off means.** CC 120 and CC 123 both use Amp Release. Test with a two-second release and decide whether CC 120 should silence notes immediately. Document both messages in the MIDI overview. [Controller handling](../src/Synth.cpp#L130)
 - [ ] **Explain both cutoff limits.** With 40 Hz cutoff, 100% tracking and a note two octaves below middle C, 10 Hz becomes 20 Hz before the envelope raises it two octaves to 80 Hz. Limiting only the final sum would give 40 Hz. Preserve existing sounds and show the example in the manual. [Cutoff limits](DESIGN.md#known-limitations)
 - [ ] **Explain sync at the 50 Hz limit.** Check the [phase equation](MATH.md#sync) against tempo ramps and seeks at 1/32 above 375 BPM. Decide whether to retain seek tracking or free-run at 50 Hz until beat sync resumes. Record the effect on playback and export before changing the [transport logic](../src/Synth.cpp#L183).
+
+### 34l. Found by the December audit and fixed with 34f–34j
+
+- [x] **Turning Attack down to 0 mid-attack no longer jumps.** A note a tenth of the way up went to full level in one sample. It now finishes rising at the 5 ms slope. [Envelope](../src/Envelope.h)
+- [x] **A second waveform change within 10 ms fades from the blend being heard.** [Oscillator](../src/Oscillator.h)
+- [x] **Brightness follows pitch smoothly.** Each note blends its band-limited level with the next darker one instead of stepping an octave at a time. [Level blend](../src/BandLimitedWaveTable.cpp)
+- [x] **A waveform crossfade keeps counting while the oscillator is silent above Nyquist.** [Oscillator](../src/Oscillator.h)
+- [x] **Restoring a state no longer notifies the host when it tidies an on/off value.** [Project restore](../src/BoringSynthProcessor.cpp)
+- [x] **A 100 ms release takes exactly 4,800 samples at 48 kHz**, not 4,801.
 
 ### 35. Release checks
 

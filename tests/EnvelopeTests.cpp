@@ -115,7 +115,7 @@ void testReleaseTime()
     envelope.noteOff();
     const auto length = samplesUntilFinished (envelope, 10000);
     std::printf ("      100 ms release from the sustain level took %d samples (expected 4800)\n", length);
-    check (std::abs (length - 4800) <= 1, "the release falls to silence over the release time");
+    check (length == 4800, "the release falls to silence over exactly the release time");
 }
 
 void testReleaseDuringAttack()
@@ -142,7 +142,7 @@ void testReleaseDuringAttack()
     }
 
     std::printf ("      released during the attack: the 100 ms release took %d samples (expected 4800)\n", length);
-    check (std::abs (length - 4800) <= 1, "a note released during its attack still takes the full release time");
+    check (length == 4800, "a note released during its attack still takes the full release time");
 }
 
 void testReleaseWithZeroSustain()
@@ -195,6 +195,74 @@ void testNoteOffWhenIdle()
     check (! envelope.isActive() && envelope.getNextSample() == 0.0f, "a note off with no note playing does nothing");
 }
 
+void testAttackCutToZero()
+{
+    // A tenth of the way up a 1 s attack, Attack is turned down to 0, as automation might. The note
+    // should finish rising within 5 ms (240 samples) rather than jump to full level on the next sample.
+    auto envelope = makeEnvelope (1.0f, 0.2f, 1.0f, 0.005f);
+    envelope.noteOn();
+    next (envelope, 4800);
+    const auto before = envelope.getLevel();
+    envelope.setSettings ({ 0.0f, 0.2f, 1.0f, 0.005f });
+    auto levels = next (envelope, 400);
+    levels.insert (levels.begin(), before);
+    const auto largest = largestStepIn (levels);
+    std::printf ("      Attack cut to 0 at level %.3f: largest step %.5f, at full level after %d samples\n", before, largest,
+                 (int) (std::find (levels.begin(), levels.end(), 1.0f) - levels.begin()));
+    check (largest <= 1.0f / 240.0f + 1.0e-6f && levels[240] == 1.0f,
+           "turning Attack down to 0 during the attack finishes the rise over 5 ms instead of jumping");
+
+    // A note that starts with an attack of 0 still starts at full level.
+    envelope.noteOn();
+    check (envelope.getNextSample() == 1.0f, "an attack of 0 still starts a new note at full level");
+}
+
+void testStageLengthsAtEverySampleRate()
+{
+    // A 10-second attack from silence, and a 10-second release from full level, take exactly ten seconds
+    // of samples at every common sample rate. Float steps used to drift: 972,847 samples at 96 kHz.
+    bool attacksExact = true, releasesExact = true, partialExact = true, tailsExact = true;
+
+    for (auto rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+    {
+        const auto tenSeconds = juce::roundToInt (10.0 * rate);
+        boringsynth::Envelope envelope;
+        envelope.setSampleRate (rate);
+        envelope.setSettings ({ 10.0f, 1.0f, 1.0f, 10.0f });
+        envelope.noteOn();
+
+        int attackLength = 0;
+
+        while (envelope.getNextSample() < 1.0f && attackLength <= 2 * tenSeconds)
+            ++attackLength;
+
+        attacksExact = attacksExact && attackLength == tenSeconds;
+
+        // Held at full level, then let go.
+        envelope.noteOff();
+        tailsExact = tailsExact && std::abs (envelope.getRemainingReleaseSeconds() - 10.0) < 0.5 / rate;
+        const auto releaseLength = samplesUntilFinished (envelope, 2 * tenSeconds);
+        releasesExact = releasesExact && releaseLength == tenSeconds;
+
+        // Let go a quarter of the way up the attack: the release still takes its own full time.
+        envelope.noteOn();
+
+        for (int i = 0; i < tenSeconds / 4; ++i)
+            envelope.getNextSample();
+
+        envelope.noteOff();
+        partialExact = partialExact && samplesUntilFinished (envelope, 2 * tenSeconds) == tenSeconds;
+
+        std::printf ("      %.1f kHz: 10 s attack %d samples, release from full %d (expected %d)\n", rate / 1000.0, attackLength,
+                     releaseLength, tenSeconds);
+    }
+
+    check (attacksExact, "a 10-second attack takes exactly ten seconds at 44.1, 48, 96 and 192 kHz");
+    check (releasesExact, "a 10-second release from full level takes exactly ten seconds at every sample rate");
+    check (partialExact, "a release from partway through the attack takes exactly its time at every sample rate");
+    check (tailsExact, "the remaining release time is reported exactly from the sample count");
+}
+
 } // namespace
 
 void runEnvelopeTests()
@@ -209,6 +277,8 @@ void runEnvelopeTests()
     testSustainChangeGlides();
     testSustainRaisedDuringDecay();
     testNoteOffWhenIdle();
+    testAttackCutToZero();
+    testStageLengthsAtEverySampleRate();
 }
 
 } // namespace testing
