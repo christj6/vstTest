@@ -45,6 +45,17 @@ public:
         return sample + fraction * (frames[(size_t) frame + 1].getLevel (level).getSample (phase) - sample);
     }
 
+    // The same, blending two neighbouring levels (see BandLimitedWaveTable::getLevelBlendFor).
+    float getSample (float position, BandLimitedWaveTable::LevelBlend blend, double phase) const noexcept
+    {
+        const auto sample = getSample (position, blend.level, phase);
+
+        if (blend.darkerAmount <= 0.0f)
+            return sample;
+
+        return sample + blend.darkerAmount * (getSample (position, blend.level + 1, phase) - sample);
+    }
+
 private:
     std::vector<BandLimitedWaveTable> frames;
     bool everyFrameStartsAtZero = true;

@@ -581,6 +581,21 @@ ProcessorSetUp withRetriggeredLfo (float rateHz, float depthPercent, int destina
     };
 }
 
+void testRetriggerAfterSilenceStartsClean()
+{
+    // Isolated A4s after 250 ms and after 750 ms of silence, retriggering a 1 Hz LFO at full pitch depth.
+    // Nothing is sounding to fade from, so both notes should be identical from their first sample.
+    const auto noteAt = [] (int start)
+    {
+        return render ({ .numSamples = start + 24000, .events = { { start, noteOn (69) } }, .setUp = withRetriggeredLfo (1.0f, 100.0f) });
+    };
+
+    const auto early = noteAt (12000), late = noteAt (36000);
+    const std::vector<float> earlyNote (early.begin() + 12000, early.end()), lateNote (late.begin() + 36000, late.end());
+    std::printf ("      after 250 ms and 750 ms of silence: largest difference %.2e\n", largestDifference (earlyNote, lateNote));
+    check (earlyNote == lateNote, "with retrigger on, a note after silence sounds the same whenever it's played");
+}
+
 void testRetriggerOffByDefault()
 {
     const std::vector<TimedMessage> notes { { 0, noteOn (60) }, { 17000, noteOn (64) } };
@@ -1032,6 +1047,42 @@ void testLfoShapesReachExactlyOne()
     check (allExact, "at every rate every LFO shape swings exactly to -1 and 1, and never past them");
 }
 
+void testLfoEdgesStaySmoothWhenRateChanges()
+{
+    // A square or saw LFO at 1 Hz, sped up to 20 Hz after 144 samples, as automation might. The faster
+    // rate's ramps are wider in phase, so the phase can suddenly be part-way down one: the square used to
+    // drop from +1 to +0.06 in a sample. Nothing should move faster than a 5 ms ramp, whenever the
+    // rate changes.
+    const auto jumpSamples = boringsynth::Synth::lfoJumpSeconds * testSampleRate;
+    const auto rampStep = 2.0f / (float) jumpSamples;
+    float steepest = 0.0f;
+
+    for (auto shape : { saw, square })
+    {
+        for (auto changeAt : { 144, 1000, 23900, 24100, 47900 })
+        {
+            boringsynth::Lfo lfo;
+            lfo.setShape (shape, 0);
+            auto previous = 0.0f;
+
+            for (int i = 0; i < 96000; ++i)
+            {
+                // Up to 20 Hz, then back down to 1 Hz 30,000 samples later.
+                const auto rateHz = i >= changeAt && i < changeAt + 30000 ? 20.0 : 1.0;
+                const auto value = lfo.getNextSample (juce::MathConstants<double>::twoPi * rateHz / testSampleRate, jumpSamples);
+
+                if (i > 0)
+                    steepest = std::max (steepest, std::abs (value - previous));
+
+                previous = value;
+            }
+        }
+    }
+
+    std::printf ("      changing rate between 1 and 20 Hz: steepest step %.5f (a 5 ms ramp's %.5f)\n", steepest, rampStep);
+    check (steepest <= rampStep * 1.002f, "the square's and saw's edges stay 5 ms ramps through a change of rate");
+}
+
 void testLfoJumpsTakeFiveMs()
 {
     // Run as the synth runs it, the saw's and square's jumps take 5 ms at every rate: the steepest
@@ -1252,6 +1303,8 @@ void runLfoTests()
     testLfoShapeCrossfade();
     testLfoRestart();
     testLfoRestartDuringAFade();
+    testLfoEdgesStaySmoothWhenRateChanges();
+    testRetriggerAfterSilenceStartsClean();
 }
 
 } // namespace testing

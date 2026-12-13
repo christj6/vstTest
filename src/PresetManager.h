@@ -52,6 +52,9 @@ public:
     void writeTo (juce::ValueTree& state) const;
     void readFrom (const juce::ValueTree& state);
 
+    // Takes out what writeTo puts in, so it isn't left among the parameters.
+    static void removeFrom (juce::ValueTree& state);
+
     // A preset as XML (the current settings).
     std::unique_ptr<juce::XmlElement> createPresetXml() const;
 

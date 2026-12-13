@@ -146,6 +146,52 @@ void testDcOffsetRemoved()
     check (error < 1.0e-5, "a frame's DC offset is removed");
 }
 
+void testConstantFrameIsSilent()
+{
+    // 2,048 copies of 0.1: all offset and no wave. Rounding used to leave a tiny remainder that the level
+    // matching scaled up into a constant -0.707. A quiet sine riding on a large offset keeps its shape.
+    const WavFile constant ({ std::vector<float> ((size_t) frameSize, 0.1f) });
+    const auto cycles = WavetableImporter::readCycles (constant.file());
+    const auto peak = cycles.frames.empty() ? 1.0 : peakOf (cycles.frames[0]);
+    std::printf ("      a constant frame of 0.1: peak %.2e after import\n", peak);
+    check (peak == 0.0, "a frame that's only a DC offset imports as silence");
+
+    const WavFile offsetSine ({ makeFrame ([] (double phase) { return 0.9 + 0.001 * std::sin (phase); }) });
+    const auto quiet = WavetableImporter::readCycles (offsetSine.file());
+    const auto error = quiet.frames.empty() ? 1.0 : largestDifferenceFrom (quiet.frames[0], sineShape);
+    std::printf ("      a 0.001 sine on a 0.9 offset: within %.2e of a sine\n", error);
+    check (error < 1.0e-3, "a quiet sine on a large offset imports as a sine");
+}
+
+void testSeventeenNotesAtOnceDontClick()
+{
+    // On a cosine, which starts at full level, every note fades in over 5 ms. Sixteen notes at once start
+    // from silence. A seventeenth at the same instant steals a voice before it has played a sample, which
+    // used to leave that never-heard note fading out from full level: a click at the very first sample.
+    const WavFile cosine ({ makeFrame (cosineShape) });
+    const auto play = [&] (int lastNote)
+    {
+        std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
+        setParameter (*processor, "waveform", (float) imported);
+        setParameter (*processor, "ampAttack", 0.0f);
+        processor->prepareToPlay (testSampleRate, 512);
+        importAndWait (*processor, cosine.file());
+
+        juce::AudioBuffer<float> buffer (1, 512);
+        juce::MidiBuffer midi;
+
+        for (int note = 50; note <= lastNote; ++note)
+            midi.addEvent (noteOn (note), 0);
+
+        processor->processBlock (buffer, midi);
+        return std::vector<float> (buffer.getReadPointer (0), buffer.getReadPointer (0) + 512);
+    };
+
+    const auto sixteen = play (65), seventeen = play (66);
+    std::printf ("      first sample: %.4f with 16 notes, %.4f with 17\n", sixteen[0], seventeen[0]);
+    check (sixteen[0] == 0.0f && seventeen[0] == 0.0f, "starting 17 notes at once on a table that doesn't start at zero doesn't click");
+}
+
 void testSingleCycle()
 {
     // A sine 600 samples long, resampled along straight lines.
@@ -438,16 +484,17 @@ void testOldTablesKeptWhileInUse()
     importAndWait (*processor, first.file());
     play (4, noteOn (60));
 
-    // The note fades to the new table, and holds on to the old one until the note's over: a minute of
-    // held note couldn't be safer than this.
+    // The note fades to the new table over 10 ms, inside the next block, holding on to the old one until
+    // the fade has finished. It lets go at the start of the block after.
     importAndWait (*processor, second.file());
-    play (200);
+    play (1);
     juce::Thread::sleep (500);
-    check (importer.getNumOldTables() == 1, "a replaced table is kept while a note that played it is still sounding");
+    check (importer.getNumOldTables() == 1, "a replaced table is kept while a note is still fading from it");
 
-    play (10, noteOff (60));
+    play (200);
     waitForOldTables (importer, 0);
-    check (importer.getNumOldTables() == 0, "once the note's over, it's freed");
+    check (importer.getNumOldTables() == 0, "once the fade is over, it's freed, though the note is still held");
+    play (10, noteOff (60));
 
     // With no audio running, the newer table isn't picked up, so the one the audio has is kept.
     importAndWait (*processor, third.file());
@@ -1080,6 +1127,8 @@ void runImportTests()
     testProjectSupersedesAnImport();
     testNewerProjectSupersedesAnImport();
     testLoadingFromTheWindow();
+    testConstantFrameIsSilent();
+    testSeventeenNotesAtOnceDontClick();
 }
 
 } // namespace testing
