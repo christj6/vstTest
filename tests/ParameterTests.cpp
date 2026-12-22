@@ -745,6 +745,46 @@ void testTypedValuesParseStrictly()
            "volume, percentages and semitones accept a number with or without their unit");
 }
 
+void testReadoutsTypeBackIn()
+{
+    // Typing a knob's own readout back in, with or without the unit the window adds, keeps its value
+    // (to the readout's precision). Every unit a readout shows must be one the typed text accepts.
+    auto processor = createProcessor();
+    juce::StringArray failures;
+
+    for (auto* parameter : processor->getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter);
+
+        if (ranged == nullptr || dynamic_cast<juce::AudioParameterBool*> (parameter) != nullptr
+            || dynamic_cast<juce::AudioParameterChoice*> (parameter) != nullptr)
+            continue;
+
+        for (auto proportion : { 0.1f, 0.37f, 0.5f, 0.9f })
+        {
+            const auto text = ranged->getText (proportion, 20);
+            const auto label = ranged->getLabel();
+            const auto expected = ranged->getValueForText (text);
+
+            for (const auto& typed : { text, text + " " + label, text + label })
+            {
+                if (typed != text && label.isEmpty())
+                    continue;
+
+                const auto parsed = ranged->getValueForText (typed);
+
+                if (std::abs (parsed - expected) > 1.0e-6f || ranged->getText (parsed, 20) != text)
+                    failures.add (ranged->getParameterID() + " '" + typed + "'");
+            }
+        }
+    }
+
+    if (! failures.isEmpty())
+        std::printf ("      readouts that don't type back in: %s\n", failures.joinIntoString (", ").toRawUTF8());
+
+    check (failures.isEmpty(), "every knob's readout can be typed back in, with or without its unit");
+}
+
 void testOldAndInvalidState()
 {
     // A project saved before the plug-in had parameters holds an empty state.
@@ -787,6 +827,7 @@ void runParameterTests()
     testSwitchesRestoredExactly();
     testRestoreDoesntNotifyHostOfTidying();
     testTypedValuesParseStrictly();
+    testReadoutsTypeBackIn();
     testOldAndInvalidState();
 }
 

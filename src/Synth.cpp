@@ -3,6 +3,8 @@
 #include "Parameters.h"
 #include "SynthVoice.h"
 
+#include <algorithm>
+
 namespace boringsynth
 {
 
