@@ -66,21 +66,20 @@ void matchFrame (std::vector<float>& frame)
         sum += (double) sample;
 
     const auto mean = sum / numSamples;
-    std::vector<double> centred (frame.size());
     auto sumOfSquares = 0.0, peak = 0.0;
 
-    for (size_t i = 0; i < frame.size(); ++i)
+    for (auto sample : frame)
     {
-        centred[i] = (double) frame[i] - mean;
-        sumOfSquares += centred[i] * centred[i];
-        peak = std::max (peak, std::abs (centred[i]));
+        const auto centred = (double) sample - mean;
+        sumOfSquares += centred * centred;
+        peak = std::max (peak, std::abs (centred));
     }
 
     const auto rms = std::sqrt (sumOfSquares / numSamples);
     const auto gain = rms < (double) silentRms ? 0.0 : std::min ((double) sineRms / rms, (double) maxPeak / peak);
 
-    for (size_t i = 0; i < frame.size(); ++i)
-        frame[i] = (float) (centred[i] * gain);
+    for (auto& sample : frame)
+        sample = (float) (((double) sample - mean) * gain);
 }
 
 } // namespace
@@ -403,9 +402,14 @@ WavetableImporter::Cycles WavetableImporter::readCycles (const juce::File& file)
     if (reader == nullptr)
         return { {}, "it isn't an audio file that can be read" };
 
-    const auto length = reader->lengthInSamples;
+    return readCycles (*reader);
+}
 
-    if (length <= 0 || reader->numChannels <= 0)
+WavetableImporter::Cycles WavetableImporter::readCycles (juce::AudioFormatReader& reader)
+{
+    const auto length = reader.lengthInSamples;
+
+    if (length <= 0 || reader.numChannels == 0)
         return { {}, "it's empty" };
 
     const auto isWholeFrames = length % WaveTable::size == 0;
@@ -416,7 +420,7 @@ WavetableImporter::Cycles WavetableImporter::readCycles (const juce::File& file)
     if (! isWholeFrames && length > maxSingleCycleSamples)
         return { {}, "it isn't a whole number of 2048-sample frames" };
 
-    const auto samples = readSamples (*reader);
+    const auto samples = readSamples (reader);
 
     if (samples.empty())
         return { {}, "its audio couldn't be read" };

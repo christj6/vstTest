@@ -27,8 +27,8 @@ public:
     // Switches to another waveform. With crossfadeSamples of 0 it switches at once, which is right
     // when a note starts, and ends any fade still under way, even to the same table: the tables it was
     // fading from mustn't be read again. Otherwise it fades from what it's playing now to the new
-    // waveform over that many samples, reading them at the same phase, so a change during a note doesn't
-    // click. A change part-way through a fade fades from the blend as it was at that moment.
+    // waveform over that many samples, reading them at the same phase. A change part-way through a fade
+    // keeps the largest contributions to the blend, up to maxFadingTables.
     void setTable (const MultiFrameWaveTable& newTable, int crossfadeSamples) noexcept
     {
         if (crossfadeSamples <= 0)
@@ -130,6 +130,9 @@ private:
     // and the rest scaled up to make up for it.
     void addFading (const MultiFrameWaveTable& fadingTable, float weight) noexcept
     {
+        if (weight <= 0.0f)
+            return;
+
         for (int i = 0; i < numFading; ++i)
         {
             if (fading[(size_t) i].table == &fadingTable)
@@ -139,25 +142,29 @@ private:
             }
         }
 
-        if (numFading == maxFadingTables)
+        if (numFading < maxFadingTables)
         {
-            auto smallest = 0;
-
-            for (int i = 1; i < numFading; ++i)
-                if (fading[(size_t) i].weight < fading[(size_t) smallest].weight)
-                    smallest = i;
-
-            const auto remaining = 1.0f - fading[(size_t) smallest].weight;
-            fading[(size_t) smallest] = fading[(size_t) --numFading];
-
-            if (remaining > 0.0f)
-                for (int i = 0; i < numFading; ++i)
-                    fading[(size_t) i].weight /= remaining;
-
-            weight *= remaining > 0.0f ? 1.0f / remaining : 1.0f;
+            fading[(size_t) numFading++] = { &fadingTable, weight };
+            return;
         }
 
-        fading[(size_t) numFading++] = { &fadingTable, weight };
+        // The table that just started playing may itself have the smallest share.
+        auto* smallest = &fading.front();
+
+        for (auto& entry : fading)
+            if (entry.weight < smallest->weight)
+                smallest = &entry;
+
+        if (weight > smallest->weight)
+            *smallest = { &fadingTable, weight };
+
+        auto total = 0.0f;
+
+        for (const auto& entry : fading)
+            total += entry.weight;
+
+        for (auto& entry : fading)
+            entry.weight /= total;
     }
 
     const MultiFrameWaveTable* table;

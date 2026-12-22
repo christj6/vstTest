@@ -110,7 +110,7 @@ public:
                 const auto nextLevel = decayStartLevel - decayStep * ++decaySamples;
                 level = (float) nextLevel;
 
-                if (nextLevel <= settings.sustainLevel)
+                if (nextLevel <= settings.sustainLevel + endTolerance * decayStep)
                 {
                     level = settings.sustainLevel;
                     stage = Stage::sustain;
@@ -216,17 +216,19 @@ private:
         }
 
         // A decay time of 0 takes a single sample.
-        const auto newDecayStep = settings.decaySeconds > 0.0f ? (1.0 - settings.sustainLevel) / (settings.decaySeconds * sampleRate) : 1.0;
+        const auto newDecayStep = (1.0 - settings.sustainLevel) / toSamples (settings.decaySeconds);
 
         if (stage == Stage::decay)
         {
             // A sustain level above the current decay level is reached by the sustain glide.
-            if (level <= settings.sustainLevel)
+            const auto current = decayStartLevel - decayStep * decaySamples;
+
+            if (current <= settings.sustainLevel)
                 stage = Stage::sustain;
             else if (newDecayStep != decayStep)
             {
                 // Start counting at the current level when the slope changes.
-                decayStartLevel -= decayStep * decaySamples;
+                decayStartLevel = current;
                 decaySamples = 0;
             }
         }

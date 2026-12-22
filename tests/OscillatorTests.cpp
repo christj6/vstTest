@@ -885,8 +885,7 @@ void testSecondChangeDuringCrossfade()
     check (largestStep < 1.2f * plainLargestStep, "changing waveform again during a crossfade doesn't jump");
     check (largestBlendError < 1.0e-6, "a second change fades from the blend being heard");
 
-    // Six changes between sine and triangle in quick succession, more fades than the oscillator keeps,
-    // still don't jump.
+    // Repeated changes between the same two tables combine their contributions.
     boringsynth::Oscillator busy (sine);
     previous = busy.getNextSample (phaseDelta);
     largestStep = 0.0f;
@@ -903,6 +902,51 @@ void testSecondChangeDuringCrossfade()
 
     std::printf ("      six changes 20 samples apart: largest step %.5f\n", largestStep);
     check (largestStep < 1.2f * plainLargestStep, "a burst of waveform changes stays smooth");
+}
+
+void testFullCrossfadeDropsSmallestShare()
+{
+    const auto& tables = waveformTables();
+    constexpr int fadeLength = 480;
+    boringsynth::Oscillator changing (tables.get (0));
+    const auto fadeTo = [&] (int waveform, int samples)
+    {
+        changing.setTable (tables.get (waveform), fadeLength);
+
+        for (int i = 0; i < samples; ++i)
+            changing.getNextSample (0.01);
+    };
+
+    // Halfway to the second table, a third of the way to the third, then a quarter of the way to
+    // the fourth: all four now contribute equally. Give the fifth table just one sample, holding
+    // phase still so we can compare the next fade with one that skipped the fifth table entirely.
+    fadeTo (1, 240);
+    fadeTo (2, 160);
+    fadeTo (3, 120);
+    auto expected = changing;
+    changing.setTable (tables.get (4), fadeLength);
+    changing.getNextSample (0.0);
+    changing.setTable (tables.get (5), fadeLength);
+    expected.setTable (tables.get (5), fadeLength);
+
+    check (! changing.isReading (tables.get (4)), "a full crossfade drops the newest table when it has the smallest share");
+
+    float largestError = 0.0f;
+
+    for (int i = 0; i < fadeLength; ++i)
+        largestError = std::max (largestError, std::abs (changing.getNextSample (0.01) - expected.getNextSample (0.01)));
+
+    check (largestError < 1.0e-6f, "the four retained tables are scaled back to their original blend");
+
+    // This time the fourth table is the one that played for only a sample.
+    changing.setTable (tables.get (0), 0);
+    fadeTo (1, 240);
+    fadeTo (2, 160);
+    fadeTo (3, 1);
+    fadeTo (4, 120);
+    changing.setTable (tables.get (5), fadeLength);
+    check (! changing.isReading (tables.get (3)) && changing.isReading (tables.get (4)),
+           "a full crossfade keeps the newest table when an older one has a smaller share");
 }
 
 void testCrossfadeEndsAboveNyquist()
@@ -992,6 +1036,7 @@ void runOscillatorTests()
     testEveryCopySharesTheTables();
     testOscillatorReadsFirstFrame();
     testSecondChangeDuringCrossfade();
+    testFullCrossfadeDropsSmallestShare();
     testCrossfadeEndsAboveNyquist();
     testBrightnessFollowsPitchSmoothly();
 }

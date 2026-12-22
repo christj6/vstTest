@@ -738,6 +738,15 @@ void testTypedValuesParseStrictly()
 
     check (unchanged, "a typo leaves the value as it was instead of setting Volume to 0 dB or Release to 5 ms");
 
+    const auto tooLarge = juce::String::repeatedString ("9", 40);
+    const auto unknownUnit = juce::String::fromUTF8 ("250 \xc2\xb5s");
+    check (release->getValueForText (unknownUnit) == release->getValue()
+               && volume->getValueForText (tooLarge) == volume->getValue()
+               && cutoff->getValueForText (juce::String::repeatedString ("9", 36) + " kHz") == cutoff->getValue(),
+           "an unknown Unicode unit or an overflowing number leaves the setting alone");
+    check (bend->getValueForText ("4294967296") == 1.0f,
+           "a large finite bend range is clamped before rounding to semitones");
+
     check (std::abs (volume->convertFrom0to1 (volume->getValueForText ("-6 dB")) + 6.0f) < 0.01f
                && std::abs (volume->convertFrom0to1 (volume->getValueForText ("-6")) + 6.0f) < 0.01f
                && std::abs (resonance->convertFrom0to1 (resonance->getValueForText ("25 %")) - 25.0f) < 0.01f
@@ -750,7 +759,7 @@ void testReadoutsTypeBackIn()
     // Typing a knob's own readout back in, with or without the unit the window adds, keeps its value
     // (to the readout's precision). Every unit a readout shows must be one the typed text accepts.
     auto processor = createProcessor();
-    juce::StringArray failures;
+    juce::StringArray invalidReadouts;
 
     for (auto* parameter : processor->getParameters())
     {
@@ -760,7 +769,7 @@ void testReadoutsTypeBackIn()
             || dynamic_cast<juce::AudioParameterChoice*> (parameter) != nullptr)
             continue;
 
-        for (auto proportion : { 0.1f, 0.37f, 0.5f, 0.9f })
+        for (auto proportion : { 0.0f, 0.1f, 0.37f, 0.5f, 0.9f, 1.0f })
         {
             const auto text = ranged->getText (proportion, 20);
             const auto label = ranged->getLabel();
@@ -774,15 +783,15 @@ void testReadoutsTypeBackIn()
                 const auto parsed = ranged->getValueForText (typed);
 
                 if (std::abs (parsed - expected) > 1.0e-6f || ranged->getText (parsed, 20) != text)
-                    failures.add (ranged->getParameterID() + " '" + typed + "'");
+                    invalidReadouts.add (ranged->getParameterID() + " '" + typed + "'");
             }
         }
     }
 
-    if (! failures.isEmpty())
-        std::printf ("      readouts that don't type back in: %s\n", failures.joinIntoString (", ").toRawUTF8());
+    if (! invalidReadouts.isEmpty())
+        std::printf ("      readouts that don't type back in: %s\n", invalidReadouts.joinIntoString (", ").toRawUTF8());
 
-    check (failures.isEmpty(), "every knob's readout can be typed back in, with or without its unit");
+    check (invalidReadouts.isEmpty(), "every knob's readout can be typed back in, with or without its unit");
 }
 
 void testOldAndInvalidState()

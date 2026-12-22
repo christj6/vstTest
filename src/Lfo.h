@@ -20,7 +20,7 @@ constexpr int sineLfoShape = 0, triangleLfoShape = 1, sawLfoShape = 2, squareLfo
 // ramps lasting a fixed number of samples whatever the rate, like the amp envelope's shortest release.
 // Elsewhere the square is flat at exactly 1 and -1, and the saw rises in a straight line from -1 to 1.
 //
-// Like Oscillator, it holds only the phase; the caller passes how far it moves on each sample.
+// The caller passes how far the phase moves on each sample.
 //
 // A change of shape, or a restart, can fade from the wave as it was (the "outgoing" wave, which
 // carries on in its old shape from its old phase) to the new one, so nothing jumps. One that comes
@@ -34,7 +34,7 @@ public:
     {
         phase = 0.0;
         fadeRemaining = 0;
-        hasLimitedValue = false;
+        hasLastValue = false;
     }
 
     // Starts the wave again from newPhase (0 up to 2 pi; by default the beginning of its cycle),
@@ -43,7 +43,6 @@ public:
     {
         startFade (crossfadeSamples);
         phase = newPhase;
-        hasLimitedValue = false;
     }
 
     // How far through its cycle the wave is, from 0 up to 2 pi.
@@ -58,7 +57,6 @@ public:
 
         startFade (crossfadeSamples);
         shape = newShape;
-        hasLimitedValue = false;
     }
 
     // Returns the next value (-1 to 1) and moves the phase on by phaseDelta radians (2 pi times the
@@ -72,7 +70,7 @@ public:
     float getNextSample (double phaseDelta, double jumpSamples) noexcept
     {
         const auto jumpWidth = phaseDelta * jumpSamples;
-        auto value = limitSlope (getValue (shape, phase, jumpWidth), jumpSamples);
+        auto value = getValue (shape, phase, jumpWidth);
 
         if (fadeRemaining > 0)
         {
@@ -87,8 +85,17 @@ public:
             advance (outgoingPhase, phaseDelta);
         }
 
+        // A rate change also moves the outgoing wave's ramps, so limit the blend the notes hear.
+        if (hasLastValue && jumpSamples > 0.0)
+        {
+            // A little more than a ramp's slope, so rounding never touches the ramps themselves.
+            const auto maxStep = (float) (2.0 * 1.001 / jumpSamples);
+            value = std::clamp (value, lastValue - maxStep, lastValue + maxStep);
+        }
+
         advance (phase, phaseDelta);
         lastValue = value;
+        hasLastValue = true;
         return value;
     }
 
@@ -146,25 +153,7 @@ private:
     int fadeRemaining = 0; // samples of it still to go
 
     float lastValue = 0.0f; // the value getNextSample last returned
-
-    // The current wave's last value after limitSlope, unless it has just started, restarted or changed
-    // shape, when the crossfade (if any) takes care of the jump instead.
-    float limitedValue = 0.0f;
-    bool hasLimitedValue = false;
-
-    float limitSlope (float value, double jumpSamples) noexcept
-    {
-        if (hasLimitedValue && jumpSamples > 0.0)
-        {
-            // A little more than a ramp's slope, so rounding never touches the ramps themselves.
-            const auto maxStep = (float) (2.0 * 1.001 / jumpSamples);
-            value = std::clamp (value, limitedValue - maxStep, limitedValue + maxStep);
-        }
-
-        limitedValue = value;
-        hasLimitedValue = true;
-        return value;
-    }
+    bool hasLastValue = false;
 
     // Begins fading out the wave as it is now. If a fade began on this same sample, it keeps fading
     // from that fade's outgoing wave, starting over: so a chord, whose notes each restart the LFO on
@@ -175,6 +164,7 @@ private:
         if (crossfadeSamples <= 0)
         {
             fadeRemaining = 0;
+            hasLastValue = false;
             return;
         }
 

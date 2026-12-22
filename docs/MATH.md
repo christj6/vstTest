@@ -59,10 +59,10 @@ $$f_\text{alias} = f_s - f$$
 
 and in general at the distance from $f$ to the nearest whole multiple of $f_s$. At 44.1 kHz, a harmonic at 25 kHz is heard at 19.1 kHz, and one at 40 kHz at 4.1 kHz.
 
-Aliased tones land at frequencies unrelated to the note, so they sound wrong: metallic and inharmonic. They also move the wrong way: bend a note up and its aliases slide down. So BoringSynth makes sure nothing it generates ever goes above Nyquist:
+Aliasing can add frequencies unrelated to the note. During an upward bend, an alias can even slide down. The oscillator limits the source harmonics before playback. Table interpolation, modulation and clipping can still introduce other frequencies.
 
-- Each note reads a version of its waveform with only the harmonics that fit (section 4).
-- A note whose fundamental reaches Nyquist ($\Delta \ge \pi$) is silent rather than aliased. Its phase holds still, so it carries on smoothly if the pitch comes back down.
+- Each note blends levels whose source harmonics fit below Nyquist (section 4).
+- An oscillator whose fundamental reaches Nyquist ($\Delta \ge \pi$) outputs zero. A resonant filter can still ring. Its phase holds still, so it carries on smoothly if the pitch comes back down.
 - The filter's cutoff is kept at or below $0.45 f_s$ (section 8).
 
 ## 4. Wave tables and band-limiting
@@ -115,13 +115,13 @@ $$h_\text{fit} = \left\lceil \frac{\pi}{\Delta} \right\rceil - 1$$
 
 and the note reads the richest level whose limit is no more than that. For A4 at 48 kHz, $\pi/\Delta = 54.5$, so 54 harmonics would fit; level 5 keeps 32, the most that's no more than 54. Its highest harmonic is at $32 \times 440 = 14{,}080$ Hz.
 
-**Blending two levels.** Switching from one level to the next as the pitch rises would change the brightness in a step. Instead the note blends its level $k$ with the next darker one, $k+1$, both of which fit. With $x = \pi/\Delta$ the continuous number of harmonics that fit, $\ell_k$ level $k$'s limit and $u_k$ the limit of the next richer level ($\ell_{k-1}$, or $2\ell_0$ for level 0):
+**Blending two levels.** Switching from one level to the next as the pitch rises would change the brightness in a step. Instead the note blends its level $k$ with the next darker one, $k+1$, both of which fit. Level 10 has only the fundamental and plays alone. For the other levels, take $x = \pi/\Delta$ the continuous number of harmonics that fit, $\ell_k$ level $k$'s limit and $u_k$ the limit of the next richer level ($\ell_{k-1}$, or $2\ell_0$ for level 0). The darker level gets weight $w$.
 
 $$y = y_k + w\,(y_{k+1} - y_k), \qquad w = \frac{u_k - x}{u_k - \ell_k}, \text{ limited to } 0 \ldots 1$$
 
 As the pitch rises, $x$ falls from $u_k$ to $\ell_k$ and $w$ rises from 0 to 1, so the note arrives at the next level already playing it: the harmonics between $\ell_{k+1}$ and $\ell_k$ fade out gradually. For A4 at 48 kHz, $x = 54.5$ between level 5's 32 and level 4's 64, so $w = 0.30$: harmonics 17 to 32 play at 70 %.
 
-A note can therefore lose more than half the harmonics that would fit: A4 misses harmonics 33 to 54 (14.5 to 23.8 kHz) and plays 17 to 32 softer. That's the price of a small ladder without aliasing. Those harmonics are faint (a saw's 40th is $\tfrac{1}{40}$ of its fundamental, −32 dB) and at the top of hearing.
+A4 at 48 kHz omits 22 of the 54 harmonics that fit, from 33 to 54 (14.5 to 23.8 kHz). Harmonics 17 to 32 remain at reduced amplitude. The difference depends on the source. A sine has only the fundamental, while a frame made entirely of upper harmonics can fade to silence.
 
 Each frame's ladder (see below) costs 11 levels × 2,049 samples × 4 bytes, about 90 KB. The four basic waveforms and the wavetables' 168 frames come to about 15 MB, built once and shared by every voice of every copy of the plug-in.
 
@@ -131,7 +131,7 @@ Cutting off a wave's harmonics makes it ripple next to each jump and overshoot i
 
 ### Frames and Position
 
-A **wavetable** is a stack of $F$ cycles, its **frames**, each with its own ladder of levels. Position $x$, from 0 to 1, picks a place among them, and the two frames either side are blended, read at the same phase and level:
+A **wavetable** is a stack of $F$ cycles, its **frames**, each with its own ladder of levels. Position $x$ runs from 0 to 1. The two adjacent frames use the same phase and level weights. Their samples combine as follows.
 
 $$y = y_j + (q - j)\,(y_{j+1} - y_j), \qquad q = x\,(F - 1), \quad j = \lfloor q \rfloor$$
 
@@ -224,18 +224,18 @@ with $e_\text{amp}$ the amp envelope (0 to 1) and $g_\text{LFO}$ the LFO's tremo
 
 *`Envelope.h`*
 
-The amp and filter envelopes are **ADSR**: attack, decay, sustain, release, each stage a straight line. Each stage counts its samples from where it started, in double precision, and moves by a fixed step per sample:
+The amp, position and filter envelopes use straight lines for attack, decay and release. For a duration $T$ in seconds, let $N(T) = \max(1, \mathrm{round}(T f_s))$ be the number of samples. Each timed stage counts samples from the start of its current slope.
 
 | Stage | Step per sample |
 |---|---|
-| Attack, from 0 to 1 over $A$ seconds | $+\dfrac{1}{A f_s}$ |
-| Decay, from 1 to the sustain level $S$ over $D$ seconds | $-\dfrac{1 - S}{D f_s}$ |
-| Sustain | 0, or gliding to a changed $S$ over 20 ms |
-| Release, from wherever the level is, to 0 over $R$ seconds | $-\dfrac{\text{level}}{R f_s}$ |
+| Attack, from 0 to 1 over $A > 0$ seconds | $+\dfrac{1}{N(A)}$ |
+| Decay, from 1 to the sustain level $S$ over $D$ seconds | $-\dfrac{1 - S}{N(D)}$ |
+| Sustain | 0, or up to $1/(0.020 f_s)$ towards a changed $S$ |
+| Release, from level $L$ to 0 over $R$ seconds | $-\dfrac{L}{N(R)}$ |
 
-Attack and release times are rounded to whole samples, so a stage takes exactly its time at any sample rate: a 10 s attack at 96 kHz is 960,000 samples. Adding a float step to the level on every sample instead drifts, to 972,847 samples there.
+At 96 kHz, a 10 s attack takes 960,000 samples. Counting samples avoids the drift from repeatedly adding a small step to a single-precision value.
 
-The release step is worked out from the level the note is at when the key is let go, so the release always lasts exactly $R$ whatever stage it starts from. A decay of 0 takes a single sample, and so does an attack of 0 at note-on. Turning Attack down to 0 while a note is still rising finishes the rise at the 5 ms slope instead, so it doesn't jump. The shortest release is 5 ms: short enough to sound instant, long enough not to click.
+Release starts from the current level and keeps its original slope through subsequent edits. A note already at zero ends immediately on release. Attack at zero starts a new note at full level. Turning Attack to zero during a rise completes the remaining distance at the 5 ms slope.
 
 ## 8. The filter
 
@@ -293,7 +293,7 @@ One LFO serves every voice. It has the same four shapes as the oscillator, but c
 
 ### Its jumps are ramps
 
-On the volume or the cutoff, the saw's and square's instant jumps would click. So each jump becomes a straight ramp lasting 5 ms whatever the LFO's rate: $w = \Delta \cdot 0.005 f_s$ radians of the cycle, centred on where the jump would be. The saw's rise is steepened slightly to make room: it climbs from −1 to 1 over $2\pi - w$ instead of $2\pi$. At 20 Hz, the fastest rate, the ramps take a tenth of the cycle each.
+On the volume or the cutoff, the saw's and square's instant jumps would click. So each jump becomes a straight ramp lasting 5 ms whatever the LFO's rate: $w = \Delta \cdot 0.005 f_s$ radians of the cycle, centred on where the jump would be. The saw's rise is steepened slightly to make room: it climbs from −1 to 1 over $2\pi - w$ instead of $2\pi$. At 20 Hz each ramp takes a tenth of the cycle. At the 50 Hz sync limit it takes a quarter. A rate change moves both edges of a ramp. To prevent jumps, the LFO limits each step after blending to $2.002/(0.005 f_s)$, allowing 0.1% for rounding. An immediate restart after silence clears that limit's history.
 
 ### Depth, per destination
 
@@ -332,7 +332,7 @@ Anything that would jump, and so click, glides or crossfades instead, almost alw
 | Cutoff, pitch bend | Multiplicative glide (evenly in octaves) | 20 ms, 10 ms |
 | Waveform, filter type, LFO shape, LFO destination, filter on/off | Linear crossfade from old to new | 10 ms |
 | A stolen voice's old note | Linear fade to silence | 5 ms |
-| LFO retrigger, LFO sync correction | Linear crossfade from the old wave to the restarted one | 5 ms |
+| LFO retrigger while a previous note is sounding, LFO sync correction | Linear crossfade followed by the LFO slope limit | 5 ms |
 
 A linear crossfade over $N$ samples outputs $y = y_\text{old} + \tfrac{i}{N}(y_\text{new} - y_\text{old})$ on sample $i$. The fades count whole samples, so they end exactly on their last one, whatever the host's block size.
 

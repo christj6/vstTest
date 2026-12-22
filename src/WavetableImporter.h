@@ -128,6 +128,7 @@ public:
     };
 
     static Cycles readCycles (const juce::File& file);
+    static Cycles readCycles (juce::AudioFormatReader& reader);
 
 private:
     struct ImportRequest

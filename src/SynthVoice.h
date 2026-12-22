@@ -85,7 +85,8 @@ public:
     // Drops the current note and any stolen notes still fading on this voice.
     void reset();
 
-    // Whether the voice is making any sound: a note, or a stolen note still fading.
+    // Whether the current note needs a fade before a steal or LFO restart. A held note at zero
+    // sustain is silent. Stolen notes already fading keep their own pitch and gain.
     bool isSounding() const noexcept;
 
     // Where in a wavetable's frames the note last read, from 0 to 1, its envelope and the LFO included.

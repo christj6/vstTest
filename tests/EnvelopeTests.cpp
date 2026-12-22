@@ -106,6 +106,20 @@ void testLongShallowDecay()
     check (envelope.getLevel() == settings.sustainLevel, "a long, shallow decay reaches sustain on schedule");
 }
 
+void testDecayRoundsToNearestSample()
+{
+    // 0.1f is just over 100 ms. At 48 kHz that used to leave a tiny signal after 4,800 samples.
+    // Also check a duration a quarter of a sample above the boundary.
+    for (const auto seconds : { 0.1f, 4800.25f / 48000.0f })
+    {
+        auto envelope = makeEnvelope (0.0f, seconds, 0.0f, 0.1f);
+        envelope.noteOn();
+        next (envelope, 4799);
+        const auto last = envelope.getNextSample();
+        check (last > 0.0f && envelope.getLevel() == 0.0f, "decay reaches zero on the nearest whole sample");
+    }
+}
+
 void testReleaseTime()
 {
     // Released from a sustain of 0.5 with a 100 ms release: silent 4800 samples later.
@@ -271,6 +285,7 @@ void runEnvelopeTests()
     testAttackTime();
     testDecayToSustain();
     testLongShallowDecay();
+    testDecayRoundsToNearestSample();
     testReleaseTime();
     testReleaseDuringAttack();
     testReleaseWithZeroSustain();

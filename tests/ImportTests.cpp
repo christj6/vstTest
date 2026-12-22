@@ -259,6 +259,29 @@ void testRefusedFiles()
            "a missing file is refused, saying why");
 }
 
+void testDecoderReadFailure()
+{
+    // The header is valid. The decoder only reports an error when asked for the audio.
+    struct FailedReader final : juce::AudioFormatReader
+    {
+        FailedReader() : AudioFormatReader (nullptr, "Failed read")
+        {
+            numChannels = 1;
+            lengthInSamples = frameSize;
+            usesFloatingPointData = true;
+            bitsPerSample = 32;
+            sampleRate = 48000.0;
+        }
+
+        bool readSamples (int* const*, int, int, juce::int64, int) override { return false; }
+    };
+
+    FailedReader reader;
+    const auto cycles = WavetableImporter::readCycles (reader);
+    check (cycles.frames.empty() && cycles.error.contains ("audio couldn't be read"),
+           "a decoder failure after opening the file reports an error and returns no frames");
+}
+
 void testFailedImportKeepsTheTable()
 {
     std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
@@ -1107,6 +1130,7 @@ void runImportTests()
     testSingleCycle();
     testLoudnessLimits();
     testRefusedFiles();
+    testDecoderReadFailure();
     testFailedImportKeepsTheTable();
     testImportedPlays();
     testStartsAtZero();

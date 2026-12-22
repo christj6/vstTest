@@ -182,7 +182,7 @@ void SynthVoice::stopNote (float, bool allowTailOff)
     // rather than stopping it dead. With none free, it takes the slot whose fade is furthest gone. A
     // note that hasn't produced a sample yet, such as one started at the same moment as the note
     // stealing its voice, was never heard, so it just stops.
-    if (phaseDelta != 0.0 && ampEnvelope.isActive() && hasRendered)
+    if (isSounding())
     {
         auto* slot = &fadingNotes[0];
 
@@ -416,7 +416,7 @@ void SynthVoice::reset()
 
 bool SynthVoice::isSounding() const noexcept
 {
-    return phaseDelta != 0.0 || std::any_of (fadingNotes.begin(), fadingNotes.end(), [] (const auto& slot) { return slot.has_value(); });
+    return phaseDelta != 0.0 && hasRendered && ampEnvelope.getLevel() > 0.0f;
 }
 
 double SynthVoice::getBendRatio() const
