@@ -402,9 +402,16 @@ BoringSynthEditor::Control& BoringSynthEditor::addControl (const char* parameter
         slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, cellWidth - 4, valueBoxHeight);
         control.sliderAttachment = std::make_unique<juce::SliderParameterAttachment> (*parameter, *slider);
 
-        // The parameter's value text leaves out its unit when it has a separate label ("%", "dB").
-        if (parameter->getLabel().isNotEmpty())
-            slider->setTextValueSuffix (" " + parameter->getLabel());
+        // Show the unit here. Slider's built-in suffix strips a unit before parsing, which would
+        // let a second one through in text like "-6 dB dB".
+        if (const auto unit = parameter->getLabel(); unit.isNotEmpty())
+        {
+            slider->textFromValueFunction = [format = slider->textFromValueFunction, unit] (double value)
+            {
+                return format (value) + " " + unit;
+            };
+            slider->updateText();
+        }
 
         control.component = std::move (slider);
     }

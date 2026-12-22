@@ -561,7 +561,7 @@ void testOscillatorReadsAtPosition()
 
     for (int i = 0; i < 4096; ++i)
     {
-        const auto expected = threeFrameTable().getSample (0.3f, boringsynth::BandLimitedWaveTable::getLevelFor (0.05), phase);
+        const auto expected = threeFrameTable().getSample (0.3f, boringsynth::BandLimitedWaveTable::getLevelBlendFor (0.05), phase);
         largestDifference = std::max (largestDifference, (double) std::abs (oscillator.getNextSample (0.05, 0.3f) - expected));
         phase = std::fmod (phase + 0.05, juce::MathConstants<double>::twoPi);
     }
@@ -843,6 +843,171 @@ void testOscillatorReadsFirstFrame()
 
 } // namespace
 
+void testSecondChangeDuringCrossfade()
+{
+    // Sine to triangle, then back to sine 100 samples into the 480-sample fade, as fast automation might.
+    // The second fade should start from the blend being heard, so nothing jumps: the largest step stays
+    // close to a plain sine's.
+    const auto& sine = waveformTables().get (boringsynth::sineWaveform);
+    const auto& triangle = waveformTables().get (boringsynth::triangleWaveform);
+    constexpr double phaseDelta = 0.01;
+    constexpr int fadeLength = 480;
+    boringsynth::Oscillator changing (sine), sineOnly (sine), triangleOnly (triangle);
+    float previous = changing.getNextSample (phaseDelta), largestStep = 0.0f, plainLargestStep = 0.0f, previousSine = sineOnly.getNextSample (phaseDelta);
+    triangleOnly.getNextSample (phaseDelta);
+    double largestBlendError = 0.0;
+    changing.setTable (triangle, fadeLength);
+
+    for (int i = 1; i < 2000; ++i)
+    {
+        if (i == 101)
+            changing.setTable (sine, fadeLength);
+
+        const auto out = changing.getNextSample (phaseDelta);
+        const auto sineValue = sineOnly.getNextSample (phaseDelta);
+        const auto triangleValue = triangleOnly.getNextSample (phaseDelta);
+        largestStep = std::max (largestStep, std::abs (out - previous));
+        plainLargestStep = std::max (plainLargestStep, std::abs (sineValue - previousSine));
+        previous = out;
+        previousSine = sineValue;
+
+        // From sample 101 on: the blend at 100/480 of the way to triangle, fading back to sine.
+        if (i > 101 && i < 101 + fadeLength)
+        {
+            const auto heldBlend = sineValue + (100.0f / fadeLength) * (triangleValue - sineValue);
+            const auto progress = (float) (i - 100) / fadeLength;
+            largestBlendError = std::max (largestBlendError, (double) std::abs (out - (heldBlend + progress * (sineValue - heldBlend))));
+        }
+    }
+
+    std::printf ("      two changes 100 samples apart: largest step %.5f (a plain sine's %.5f), blend error %.2e\n", largestStep,
+                 plainLargestStep, largestBlendError);
+    check (largestStep < 1.2f * plainLargestStep, "changing waveform again during a crossfade doesn't jump");
+    check (largestBlendError < 1.0e-6, "a second change fades from the blend being heard");
+
+    // Repeated changes between the same two tables combine their contributions.
+    boringsynth::Oscillator busy (sine);
+    previous = busy.getNextSample (phaseDelta);
+    largestStep = 0.0f;
+
+    for (int i = 1; i < 2000; ++i)
+    {
+        if (i % 20 == 0 && i <= 120)
+            busy.setTable (waveformTables().get ((i / 20) % 2), fadeLength);
+
+        const auto out = busy.getNextSample (phaseDelta);
+        largestStep = std::max (largestStep, std::abs (out - previous));
+        previous = out;
+    }
+
+    std::printf ("      six changes 20 samples apart: largest step %.5f\n", largestStep);
+    check (largestStep < 1.2f * plainLargestStep, "a burst of waveform changes stays smooth");
+}
+
+void testFullCrossfadeDropsSmallestShare()
+{
+    const auto& tables = waveformTables();
+    constexpr int fadeLength = 480;
+    boringsynth::Oscillator changing (tables.get (0));
+    const auto fadeTo = [&] (int waveform, int samples)
+    {
+        changing.setTable (tables.get (waveform), fadeLength);
+
+        for (int i = 0; i < samples; ++i)
+            changing.getNextSample (0.01);
+    };
+
+    // Halfway to the second table, a third of the way to the third, then a quarter of the way to
+    // the fourth: all four now contribute equally. Give the fifth table just one sample, holding
+    // phase still so we can compare the next fade with one that skipped the fifth table entirely.
+    fadeTo (1, 240);
+    fadeTo (2, 160);
+    fadeTo (3, 120);
+    auto expected = changing;
+    changing.setTable (tables.get (4), fadeLength);
+    changing.getNextSample (0.0);
+    changing.setTable (tables.get (5), fadeLength);
+    expected.setTable (tables.get (5), fadeLength);
+
+    check (! changing.isReading (tables.get (4)), "a full crossfade drops the newest table when it has the smallest share");
+
+    float largestError = 0.0f;
+
+    for (int i = 0; i < fadeLength; ++i)
+        largestError = std::max (largestError, std::abs (changing.getNextSample (0.01) - expected.getNextSample (0.01)));
+
+    check (largestError < 1.0e-6f, "the four retained tables are scaled back to their original blend");
+
+    // This time the fourth table is the one that played for only a sample.
+    changing.setTable (tables.get (0), 0);
+    fadeTo (1, 240);
+    fadeTo (2, 160);
+    fadeTo (3, 1);
+    fadeTo (4, 120);
+    changing.setTable (tables.get (5), fadeLength);
+    check (! changing.isReading (tables.get (3)) && changing.isReading (tables.get (4)),
+           "a full crossfade keeps the newest table when an older one has a smaller share");
+}
+
+void testCrossfadeEndsAboveNyquist()
+{
+    // A waveform change made while the pitch is bent past Nyquist (silent) still ends on time, so when
+    // the pitch comes back down the oscillator plays only the new table.
+    const auto& saw = waveformTables().get (boringsynth::sawWaveform);
+    const auto& square = waveformTables().get (boringsynth::squareWaveform);
+    boringsynth::Oscillator fading (saw), squareOnly (square);
+    fading.setTable (square, 100);
+
+    for (int i = 0; i < 200; ++i)
+    {
+        fading.getNextSample (4.0);
+        squareOnly.getNextSample (4.0);
+    }
+
+    bool same = true;
+
+    for (int i = 0; i < 500; ++i)
+        same = same && fading.getNextSample (0.05) == squareOnly.getNextSample (0.05);
+
+    check (same, "a crossfade keeps counting while the oscillator is silent above Nyquist");
+}
+
+void testBrightnessFollowsPitchSmoothly()
+{
+    // Just either side of each pitch where the level changes, the sawtooth should sound almost the same:
+    // the next darker level is blended in as the pitch rises, rather than switched in at once.
+    double largestJump = 0.0;
+    bool bothFit = true;
+
+    // The last level's limit, the fundamental alone, is at Nyquist itself, where the oscillator goes silent.
+    for (int level = 1; level < boringsynth::BandLimitedWaveTable::numLevels - 1; ++level)
+    {
+        const auto harmonics = (double) boringsynth::BandLimitedWaveTable::getHarmonicLimit (level);
+        const auto below = juce::MathConstants<double>::pi / (harmonics * 1.0001);
+        const auto above = juce::MathConstants<double>::pi / (harmonics * 0.9999);
+        const auto blendBelow = boringsynth::BandLimitedWaveTable::getLevelBlendFor (below);
+        const auto blendAbove = boringsynth::BandLimitedWaveTable::getLevelBlendFor (above);
+
+        for (auto [delta, blend] : { std::pair { below, blendBelow }, std::pair { above, blendAbove } })
+        {
+            const auto darker = std::min (blend.level + 1, boringsynth::BandLimitedWaveTable::numLevels - 1);
+            bothFit = bothFit && boringsynth::BandLimitedWaveTable::getHarmonicLimit (blend.level) * delta < juce::MathConstants<double>::pi
+                   && boringsynth::BandLimitedWaveTable::getHarmonicLimit (darker) * delta < juce::MathConstants<double>::pi;
+        }
+
+        for (int i = 0; i < 2048; ++i)
+        {
+            const auto phase = juce::MathConstants<double>::twoPi * i / 2048.0;
+            largestJump = std::max (largestJump, (double) std::abs (sawtoothTable().getSample (0.0f, blendBelow, phase)
+                                                                    - sawtoothTable().getSample (0.0f, blendAbove, phase)));
+        }
+    }
+
+    std::printf ("      across every level change: largest difference %.2e\n", largestJump);
+    check (largestJump < 1.0e-3, "a saw's brightness changes smoothly as its pitch crosses from one level to the next");
+    check (bothFit, "both blended levels keep every harmonic below Nyquist");
+}
+
 void runOscillatorTests()
 {
     testTableMatchesSine();
@@ -870,6 +1035,10 @@ void runOscillatorTests()
     testWavetablesAreWhatTheirNamesSay();
     testEveryCopySharesTheTables();
     testOscillatorReadsFirstFrame();
+    testSecondChangeDuringCrossfade();
+    testFullCrossfadeDropsSmallestShare();
+    testCrossfadeEndsAboveNyquist();
+    testBrightnessFollowsPitchSmoothly();
 }
 
 } // namespace testing

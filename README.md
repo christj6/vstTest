@@ -10,7 +10,7 @@ BoringSynth is a VST3 instrument with one oscillator per voice and up to 16 voic
 
 The window shows all 33 parameters. Your DAW can automate them and save them with the project. Drag the bottom-right corner to resize the window from 75% to 200%. The project stores the size for the next time you open the window.
 
-Drag a knob vertically or horizontally, double-click to reset it, or click its value to type. **Include the unit when entering a time.** `250 ms` and `0.25 s` mean the same thing. Bare numbers mean seconds, so `250` reaches the 10-second limit. Frequencies default to Hz. For a 1,200 Hz cutoff you can type `1200`, `1.2k` or `1.2 kHz`. Check the readout after typing. A typo can set Volume to 0 dB or Release to 5 ms.
+Drag a knob vertically or horizontally, double-click to reset it, or click its value to type. **A time without a unit now means milliseconds**, so `250`, `250 ms` and `0.25 s` all mean a quarter of a second. Frequencies default to Hz. For a 1,200 Hz cutoff you can type `1200`, `1.2k` or `1.2 kHz`. For Volume, `-6` and `-6 dB` set the same gain. Type `-inf` to mute. Percentages accept `25` or `25 %`. An invalid entry leaves the setting alone. This change to typed times has no effect on saved settings or automation.
 
 ### Global and MIDI
 
@@ -20,7 +20,7 @@ Drag a knob vertically or horizontally, double-click to reset it, or click its v
 
 **If a chord or filter sweep distorts, lower Volume in BoringSynth.** Each full-strength sine peaks at 0.1 before Volume. Eight aligned sines reach 0.8, but eight saws can already clip at 0 dB. The plug-in hard-clips the sum after Volume to the range −1 to +1. Turning down the DAW fader afterwards leaves that distortion in the sound.
 
-When all 16 voices are busy, a new note takes over an earlier voice. The old note normally fades out over 5 ms. Notes in release can still occupy voices.
+When all 16 voices are busy, a new note takes over an earlier voice. The old note normally fades out over 5 ms. If you play 17 notes at the same instant, the 17th replaces one of the earlier notes before it plays a sample, so there's nothing to fade out. Notes in release can still occupy voices.
 
 | MIDI input | What happens |
 |---|---|
@@ -33,7 +33,7 @@ Other controllers, including sostenuto and soft pedal, have no assigned action. 
 
 ### Oscillator
 
-**Waveform** selects Sine (default), Triangle, Saw, Square, one of eight built-in wavetables or [Imported](#importing-a-wavetable). The built-in cycles are matched for average power. They can have different peaks and perceived loudness. Changing Waveform crossfades over 10 ms. Changing it again before the fade finishes can cause a jump.
+**Waveform** selects Sine (default), Triangle, Saw, Square, one of eight built-in wavetables or [Imported](#importing-a-wavetable). The built-in cycles are matched for average power. They can have different peaks and perceived loudness. Changing Waveform crossfades over 10 ms. Changing it again during the fade starts from the current blend. The synth can fade out four distinct waveforms at once. If a fifth joins the blend, it drops the smallest share and rescales the others, which can cause a jump.
 
 A wavetable holds a series of cycles called frames. **Position** (Wavetable Position in the DAW) runs from the first frame at 0% (default) to the last at 100%, blending neighbouring frames. A new note starts at the current setting. Held notes follow changes over 20 ms. Position and its envelope are enabled only for tables with more than one frame.
 
@@ -50,7 +50,7 @@ A wavetable holds a series of cycles called frames. **Position** (Wavetable Posi
 
 **The picture shows one source cycle.** It uses the most detailed version of the table, scaled to the largest peak across its frames, before pitch-dependent filtering, the note's filter or volume changes. The marker follows the newest active note's Position, including its envelope and LFO, or the knob when idle. The display refreshes up to 30 times a second.
 
-To reduce aliasing, higher notes use versions of the waveform with fewer harmonics. The harmonic limit drops in octave steps. This can make bends change brightness abruptly and discard harmonics that would still fit below half the sample rate. Try Harmonics at 75% Position and 44.1 kHz. MIDI note 100 plays, but 101 is nearly silent. Its playback table keeps just four harmonics and the sound needs the sixth and seventh.
+To reduce aliasing, higher notes use versions of the waveform with fewer harmonics. The oscillator blends neighbouring versions as pitch rises, fading out the top harmonics before they reach half the sample rate. In exchange, a note leaves out some harmonics that would still fit, and plays its highest remaining ones more softly. At 48 kHz, a saw on A4 keeps 32 harmonics and plays the 17th to 32nd at 70%. Wavetables built from high harmonics, such as Harmonics near 75% Position, fade out gradually towards the top of the keyboard.
 
 ### Envelopes
 
@@ -63,7 +63,7 @@ Every note starts three independent envelopes. Attack rises to full level, decay
 | Sustain | 0–100% | 100% | 0% |
 | Release | 5 ms–10 s | 5 ms | 300 ms |
 
-The time knobs reach half a second at their midpoint. Changes apply to sounding notes, but a release already in progress keeps its original slope. While holding at sustain, a full-range change takes about 20 ms and smaller moves take less time. Attack and release times are approximate. At 96 kHz, a 10-second attack from silence or release from full level can take about 10.13 seconds.
+The time knobs reach half a second at their midpoint. Changes apply to sounding notes, but a release already in progress keeps its original slope. While holding at sustain, a full-range change takes about 20 ms and smaller moves take less time. The synth rounds nonzero attack, decay and release times to the nearest sample, with a minimum of one sample. A note that starts with Attack at 0 starts at full level. If you turn Attack down to 0 while a note is still rising, it finishes rising within 5 ms instead of jumping.
 
 - **Amount** in Position Envelope (Position Env Amount) runs from −100% to +100% of the table, default 0%. The envelope and LFO add to the knob setting, then Position stops at either end. Try FM Sweep at 0% Position and +60% Amount for a bright strike that settles to a sine.
 - **Amount** in Filter Envelope (Filter Env Amount) runs from −8 to +8 octaves, default 0. With the filter on, try a low cutoff and +3 or +4 octaves for a plucked bass. Both Amount knobs glide over 20 ms.
@@ -79,7 +79,7 @@ Each note has its own filter. **On** defaults to off. **Type** selects Low-pass 
 
 The synth limits cutoff to 20 Hz–20 kHz after key tracking and velocity, then again after adding the filter envelope and LFO. For example, start at 40 Hz with full tracking and play two octaves below middle C. The calculated 10 Hz becomes 20 Hz. A +2 octave envelope then takes it to 80 Hz. The filter also caps the result at 45% of the sample rate (19,845 Hz at 44.1 kHz).
 
-**Known issue with rapid bypass changes.** Switching the filter back on just after its fade-out can leave it ringing or reset it, depending on the host's block size. Even an otherwise ignored MIDI event can split the block and change the result.
+Switching the filter back on after its fade-out has finished starts it fresh, with no ringing left over from before.
 
 ### LFO
 
@@ -94,9 +94,9 @@ One low-frequency oscillator runs continuously and moves one **Destination** for
 | Filter Cutoff | Up to ±4 × d octaves while the filter is on | ±2 octaves |
 | Position | Up to ±d of the table on a multi-frame waveform | Sweeps the whole table from a centre setting of 50% |
 
-**Shape** selects Sine (default), Triangle, Saw or Square. At a steady rate the saw's drop and the square's edges are straight 5 ms ramps. Sudden rate changes can still cause jumps. Changing Shape or Destination crossfades over 10 ms.
+**Shape** selects Sine (default), Triangle, Saw or Square. At a steady rate the saw's drop and the square's edges are straight 5 ms ramps. The synth limits how fast the LFO output can change, including during a rate change or a fade. Changing Shape or Destination crossfades over 10 ms.
 
-**Retrigger** is off by default, so a new note joins the current cycle. Turn it on to restart the shared LFO on every note, including for notes already sounding. The restart blends from the previous cycle for 5 ms, even after silence. The first part of a note can therefore depend on when you play it.
+**Retrigger** is off by default, so a new note joins the current cycle. Turn it on to restart the shared LFO on every note, including for notes already sounding. If a previous note has already played and its amp envelope is above zero, the restart blends from the previous cycle over 5 ms. Otherwise the LFO starts at zero immediately, even if you're holding a key that has decayed to silence.
 
 **Sync** is off by default. Turn it on to use **Sync Rate** in place of Rate. One cycle lasts the chosen note length at the host tempo, up to a maximum of 50 Hz. The synth uses the last tempo the host supplied or 120 BPM until it gets one.
 
@@ -114,11 +114,11 @@ The importer mixes the channels to mono and counts samples per channel. It appli
 2. Other nonempty files up to 8,192 samples become one cycle, resampled to 2,048 points by linear interpolation.
 3. Other lengths are refused.
 
-For the most predictable results, supply **2,048 samples per cycle**. Reducing a longer cycle can fold high harmonics into the sound. The importer subtracts each frame's estimated mean and scales it towards the sine's average power, limiting the frame's peak to three times the sine's before band-limiting. Rounding errors can turn a constant offset into a strong DC signal. Remove DC before importing, especially on very quiet material.
+For the most predictable results, supply **2,048 samples per cycle**. Reducing a longer cycle can fold high harmonics into the sound. The importer removes each frame's DC offset and scales it towards the sine's average power, limiting the frame's peak to three times the sine's before band-limiting. A frame that is only a constant offset becomes silence. If the decoder reports a read error, the synth shows the error and keeps the current table.
 
-If any frame starts away from zero at any playback level (magnitude at least 0.0001), the whole table gets an extra 5 ms fade-in on each note. Starting more than 16 notes at the same instant can still cause a click.
+If any frame starts away from zero at any playback level (magnitude at least 0.0001), the whole table gets an extra 5 ms fade-in on each note.
 
-Frames can cancel as they blend. A sine and its inverted copy are silent halfway between them. Position uses fractional percentages even though the readout rounds to whole numbers. On a 256-frame table, the first frame, the midpoint between the first two frames and the second frame all read 0%.
+Frames can cancel as they blend. A sine and its inverted copy are silent halfway between them. The Position readout shows tenths of a percent, so on a 256-frame table the first frame, the midpoint between the first two frames and the second frame read 0.0, 0.2 and 0.4.
 
 ## Presets
 

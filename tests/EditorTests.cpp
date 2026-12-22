@@ -198,6 +198,17 @@ void testKnobsShowTheParametersText()
     std::printf ("      knobs show: '%s', '%s', '%s', '%s'\n", cutoff.toRawUTF8(), volume.toRawUTF8(), velocity.toRawUTF8(), envAmount.toRawUTF8());
     check (cutoff == "632 Hz" && volume == "-12.0 dB" && velocity == "50 %" && envAmount == "+2.00 oct",
            "knobs show their parameter's value text, with its unit");
+
+    auto* gain = open.control<juce::Slider> ("volume");
+    auto* sensitivity = open.control<juce::Slider> ("velocitySensitivity");
+    check (gain != nullptr && gain->getTextFromValue (gain->getMinimum()) == "-inf dB"
+               && gain->getValueFromText ("-inf dB") == gain->getMinimum()
+               && std::abs (gain->getValueFromText ("-6 dB") + 6.0) < 0.01,
+           "the Volume knob accepts its mute readout and a gain in dB");
+    check (gain != nullptr && sensitivity != nullptr
+               && gain->getValueFromText ("-6 dB dB") == gain->getValue()
+               && sensitivity->getValueFromText ("25 % %") == sensitivity->getValue(),
+           "typing a unit twice in a knob leaves its value alone");
 }
 
 void testSyncGreysOutTheRateNotInUse()

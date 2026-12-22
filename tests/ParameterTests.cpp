@@ -155,8 +155,13 @@ void testWaveformParameter()
 
     check (getParameter (*processor, "wavetablePosition") == 0.0f
                && std::abs (position->convertFrom0to1 (1.0f) - 100.0f) < 0.01f
-               && position->getText (position->convertTo0to1 (25.0f), 20) == "25",
-           "Wavetable Position runs from 0 to 100 %, defaults to 0 % (the first frame) and displays as a number ('25')");
+               && position->getText (position->convertTo0to1 (25.0f), 20) == "25.0",
+           "Wavetable Position runs from 0 to 100 %, defaults to 0 % (the first frame) and displays to a tenth ('25.0')");
+
+    // On a 256-frame table, the first frame, halfway to the second and the second read differently.
+    check (position->getText (0.0f, 20) == "0.0" && position->getText (position->convertTo0to1 (100.0f / 510.0f), 20) == "0.2"
+               && position->getText (position->convertTo0to1 (100.0f / 255.0f), 20) == "0.4",
+           "Position's readout tells neighbouring frames of a 256-frame table apart");
 
     // Spelled out on purpose, like 'volume' above.
     auto* amount = findParameter (*processor, "positionEnvAmount");
@@ -677,6 +682,118 @@ void testSwitchesRestoredExactly()
     check (filter == 0.0f && retrigger == 0.0f && sync == 1.0f, "restoring a state sets on/off parameters to exactly on or off");
 }
 
+void testRestoreDoesntNotifyHostOfTidying()
+{
+    // Setting an in-between on/off value to exactly on or off changes nothing the host would count as a
+    // change, so the host isn't told: some hosts mark the project as edited, or record automation.
+    struct Counter  : public juce::AudioProcessorListener
+    {
+        int changes = 0;
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { ++changes; }
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+    };
+
+    auto saved = createProcessor();
+    juce::MemoryBlock state;
+    saved->getStateInformation (state);
+
+    auto restored = createProcessor();
+    findParameter (*restored, "filterEnabled")->setValueNotifyingHost (0.22f);
+    Counter counter;
+    restored->addListener (&counter);
+    restored->setStateInformation (state.getData(), (int) state.getSize());
+    restored->removeListener (&counter);
+    std::printf ("      restoring a state the switches already match: %d parameter notifications\n", counter.changes);
+    check (counter.changes == 0 && findParameter (*restored, "filterEnabled")->getValue() == 0.0f,
+           "restoring a state tidies on/off values without telling the host they changed");
+}
+
+void testTypedValuesParseStrictly()
+{
+    auto processor = createProcessor();
+    auto* release = findParameter (*processor, "ampRelease");
+    auto* volume = findParameter (*processor, "volume");
+    auto* cutoff = findParameter (*processor, "filterCutoff");
+    auto* resonance = findParameter (*processor, "filterResonance");
+    auto* bend = findParameter (*processor, "pitchBendRange");
+    const auto seconds = [&] (const char* text) { return release->convertFrom0to1 (release->getValueForText (text)); };
+
+    // A number on its own is milliseconds, as times under a second show.
+    check (std::abs (seconds ("250") - 0.25f) < 0.001f && std::abs (seconds ("250 ms") - 0.25f) < 0.001f
+               && std::abs (seconds ("0.25 s") - 0.25f) < 0.001f && std::abs (seconds ("0.25s") - 0.25f) < 0.001f,
+           "'250', '250 ms' and '0.25 s' all give a quarter-second release");
+
+    // Text that isn't a value leaves the parameter where it was.
+    setParameter (*processor, "ampRelease", 0.5f);
+    setParameter (*processor, "volume", -12.0f);
+    setParameter (*processor, "filterCutoff", 1000.0f);
+    setParameter (*processor, "filterResonance", 40.0f);
+    setParameter (*processor, "pitchBendRange", 7.0f);
+    auto unchanged = true;
+
+    for (const char* typo : { "", "abc", "0,5 s", "5 mss", "-", ".", "1 2", "twelve" })
+        unchanged = unchanged && release->getValueForText (typo) == release->getValue() && volume->getValueForText (typo) == volume->getValue()
+                 && cutoff->getValueForText (typo) == cutoff->getValue() && resonance->getValueForText (typo) == resonance->getValue()
+                 && bend->getValueForText (typo) == bend->getValue();
+
+    check (unchanged, "a typo leaves the value as it was instead of setting Volume to 0 dB or Release to 5 ms");
+
+    const auto tooLarge = juce::String::repeatedString ("9", 40);
+    const auto unknownUnit = juce::String::fromUTF8 ("250 \xc2\xb5s");
+    check (release->getValueForText (unknownUnit) == release->getValue()
+               && volume->getValueForText (tooLarge) == volume->getValue()
+               && cutoff->getValueForText (juce::String::repeatedString ("9", 36) + " kHz") == cutoff->getValue(),
+           "an unknown Unicode unit or an overflowing number leaves the setting alone");
+    check (bend->getValueForText ("4294967296") == 1.0f,
+           "a large finite bend range is clamped before rounding to semitones");
+
+    check (std::abs (volume->convertFrom0to1 (volume->getValueForText ("-6 dB")) + 6.0f) < 0.01f
+               && std::abs (volume->convertFrom0to1 (volume->getValueForText ("-6")) + 6.0f) < 0.01f
+               && std::abs (resonance->convertFrom0to1 (resonance->getValueForText ("25 %")) - 25.0f) < 0.01f
+               && std::abs (bend->convertFrom0to1 (bend->getValueForText ("12")) - 12.0f) < 0.01f,
+           "volume, percentages and semitones accept a number with or without their unit");
+}
+
+void testReadoutsTypeBackIn()
+{
+    // Typing a knob's own readout back in, with or without the unit the window adds, keeps its value
+    // (to the readout's precision). Every unit a readout shows must be one the typed text accepts.
+    auto processor = createProcessor();
+    juce::StringArray invalidReadouts;
+
+    for (auto* parameter : processor->getParameters())
+    {
+        auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter);
+
+        if (ranged == nullptr || dynamic_cast<juce::AudioParameterBool*> (parameter) != nullptr
+            || dynamic_cast<juce::AudioParameterChoice*> (parameter) != nullptr)
+            continue;
+
+        for (auto proportion : { 0.0f, 0.1f, 0.37f, 0.5f, 0.9f, 1.0f })
+        {
+            const auto text = ranged->getText (proportion, 20);
+            const auto label = ranged->getLabel();
+            const auto expected = ranged->getValueForText (text);
+
+            for (const auto& typed : { text, text + " " + label, text + label })
+            {
+                if (typed != text && label.isEmpty())
+                    continue;
+
+                const auto parsed = ranged->getValueForText (typed);
+
+                if (std::abs (parsed - expected) > 1.0e-6f || ranged->getText (parsed, 20) != text)
+                    invalidReadouts.add (ranged->getParameterID() + " '" + typed + "'");
+            }
+        }
+    }
+
+    if (! invalidReadouts.isEmpty())
+        std::printf ("      readouts that don't type back in: %s\n", invalidReadouts.joinIntoString (", ").toRawUTF8());
+
+    check (invalidReadouts.isEmpty(), "every knob's readout can be typed back in, with or without its unit");
+}
+
 void testOldAndInvalidState()
 {
     // A project saved before the plug-in had parameters holds an empty state.
@@ -717,6 +834,9 @@ void runParameterTests()
     testEveryParameterRoundTrips();
     testStateFromOlderVersions();
     testSwitchesRestoredExactly();
+    testRestoreDoesntNotifyHostOfTidying();
+    testTypedValuesParseStrictly();
+    testReadoutsTypeBackIn();
     testOldAndInvalidState();
 }
 

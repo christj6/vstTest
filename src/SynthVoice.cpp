@@ -1,5 +1,7 @@
 #include "SynthVoice.h"
 
+#include <algorithm>
+
 namespace boringsynth
 {
 
@@ -102,6 +104,7 @@ void SynthVoice::startNote (int midiNote, float velocity, juce::SynthesiserSound
     }
 
     oscillator.reset();
+    hasRendered = false;
     const auto& table = useCurrentTable (0);
     startFadeLength = juce::jmax (1, juce::roundToInt (startFadeSeconds * sampleRate));
     startFadeRemaining = table.startsAtZero() ? 0 : startFadeLength;
@@ -176,8 +179,10 @@ void SynthVoice::stopNote (float, bool allowTailOff)
     // Cut off at once. In practice that means the synth is stealing this voice for a new note
     // because every voice is busy. (It also happens when the sample rate changes, which drops any
     // fading note anyway.) If the note is still sounding, hand it to a free fading slot to fade out,
-    // rather than stopping it dead. With none free, it takes the slot whose fade is furthest gone.
-    if (phaseDelta != 0.0 && ampEnvelope.isActive())
+    // rather than stopping it dead. With none free, it takes the slot whose fade is furthest gone. A
+    // note that hasn't produced a sample yet, such as one started at the same moment as the note
+    // stealing its voice, was never heard, so it just stops.
+    if (isSounding())
     {
         auto* slot = &fadingNotes[0];
 
@@ -197,8 +202,7 @@ void SynthVoice::stopNote (float, bool allowTailOff)
                                   noteLevel * ampEnvelope.getLevel() * lfoGain * startFadeGain,
                                   1.0f,
                                   (float) (1.0 / (cutOffFadeSeconds * getSampleRate())),
-                                  heldTable,
-                                  heldPreviousTable };
+                                  heldTables };
     }
 
     endNote();
@@ -230,6 +234,9 @@ void SynthVoice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSam
     // way keeps the time it started with (see Envelope).
     updateEnvelopeSettings();
     updateFilterTargets();
+
+    if (numSamples > 0)
+        hasRendered = true;
 
     for (int i = startSample; i < startSample + numSamples; ++i)
     {
@@ -327,10 +334,6 @@ void SynthVoice::updateFilterTargets()
         filterRunning = true;
     }
 
-    // Switched off, and the fade out has finished: stop running it.
-    if (! filterOn && filterRunning && ! filterMix.isSmoothing() && filterMix.getCurrentValue() == 0.0f)
-        filterRunning = false;
-
     filterMix.setTargetValue (filterOn ? 1.0f : 0.0f);
 }
 
@@ -347,6 +350,14 @@ float SynthVoice::applyFilter (float input, float filterEnvelopeLevel, int sampl
 
     if (! filterRunning)
         return input;
+
+    // Switched off, and the fade out has just finished: stop running it, on exactly this sample whatever
+    // the block size, so switching it on again always starts it clean.
+    if (mix <= 0.0f && ! filterMix.isSmoothing())
+    {
+        filterRunning = false;
+        return input;
+    }
 
     // The cutoff and resonance, on every sample: their knobs gliding, and the filter envelope and the
     // LFO moving the cutoff. The coefficients are worked out again whenever any of them changes, and only
@@ -403,28 +414,35 @@ void SynthVoice::reset()
     fadingNotes = {};
 }
 
+bool SynthVoice::isSounding() const noexcept
+{
+    return phaseDelta != 0.0 && hasRendered && ampEnvelope.getLevel() > 0.0f;
+}
+
 double SynthVoice::getBendRatio() const
 {
     return std::exp2 (bendPosition * parameters.pitchBendRange.load() / 12.0);
 }
 
-// Points the oscillator at the current waveform's table, fading from the one it was reading over this many
-// samples (or at once, for 0), and holds a reference to an imported table for as long as it may be read.
+// Points the oscillator at the current waveform's table, fading from what it was playing over this many
+// samples (or at once, for 0), and holds a reference to each imported table for as long as it may be read.
 const MultiFrameWaveTable& SynthVoice::useCurrentTable (int crossfadeSamples)
 {
     const auto waveform = juce::roundToInt (parameters.waveform.load());
     const auto& imported = wavetableImporter.getAudioTable();
     const auto useImported = waveform == importedWaveform && imported != nullptr && imported->getTable() != nullptr;
     const auto& table = useImported ? *imported->getTable() : tables.get (waveform);
-    auto* toHold = useImported ? imported.get() : nullptr;
-
-    if (crossfadeSamples <= 0)
-        heldPreviousTable = nullptr;
-    else if (toHold != heldTable.get())
-        heldPreviousTable = heldTable;
-
-    heldTable = toHold;
     oscillator.setTable (table, crossfadeSamples);
+
+    // Each table the oscillator reads is in a slot of its own, so there's always room for the new one.
+    for (auto& held : heldTables)
+        if (held != nullptr && ! oscillator.isReading (*held->getTable()))
+            held = nullptr;
+
+    if (useImported && std::find (heldTables.begin(), heldTables.end(), imported) == heldTables.end())
+        if (auto free = std::find (heldTables.begin(), heldTables.end(), nullptr); free != heldTables.end())
+            *free = imported;
+
     return table;
 }
 
@@ -433,8 +451,7 @@ void SynthVoice::endNote()
 {
     clearCurrentNote();
     phaseDelta = 0.0;
-    heldTable = nullptr;
-    heldPreviousTable = nullptr;
+    heldTables.fill (nullptr);
 }
 
 void SynthVoice::updateEnvelopeSettings()

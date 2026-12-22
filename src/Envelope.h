@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace boringsynth
 {
@@ -51,7 +50,7 @@ public:
         if (settings.attackSeconds > 0.0f)
         {
             level = 0.0f;
-            stage = Stage::attack;
+            beginAttack (0.0);
         }
         else
         {
@@ -61,8 +60,8 @@ public:
     }
 
     // Starts the release from wherever the level is now. The release lasts releaseSeconds from
-    // here. Later note-offs and release time changes leave it running at the same slope. A new
-    // attack or decay time changes that stage's slope from its current level.
+    // here, counted in samples. Later note-offs and release time changes leave it running at the same
+    // slope. A new attack or decay time changes that stage's slope from its current level.
     void noteOff() noexcept
     {
         if (stage == Stage::idle || stage == Stage::release)
@@ -75,7 +74,9 @@ public:
             return;
         }
 
-        releaseStep = (float) (level / (settings.releaseSeconds * sampleRate));
+        releaseStartLevel = level;
+        releaseLengthSamples = toSamples (settings.releaseSeconds);
+        releaseSamples = 0;
         stage = Stage::release;
     }
 
@@ -90,22 +91,26 @@ public:
                 break;
 
             case Stage::attack:
-                level += attackStep;
+            {
+                // Counted in samples, like the decay, so long attacks take their time at any sample rate.
+                const auto nextLevel = attackStartLevel + attackStep * ++attackSamples;
+                level = (float) nextLevel;
 
-                if (level >= 1.0f)
+                if (nextLevel >= 1.0 - endTolerance)
                 {
                     level = 1.0f;
                     beginDecay();
                 }
 
                 break;
+            }
 
             case Stage::decay:
             {
                 const auto nextLevel = decayStartLevel - decayStep * ++decaySamples;
                 level = (float) nextLevel;
 
-                if (nextLevel <= settings.sustainLevel)
+                if (nextLevel <= settings.sustainLevel + endTolerance * decayStep)
                 {
                     level = settings.sustainLevel;
                     stage = Stage::sustain;
@@ -124,9 +129,12 @@ public:
                 break;
 
             case Stage::release:
-                level -= releaseStep;
+                // Falls along a straight line from where the release started, reaching 0 after exactly
+                // the release time (to the nearest sample).
+                ++releaseSamples;
+                level = (float) (releaseStartLevel * (1.0 - releaseSamples / releaseLengthSamples));
 
-                if (level <= 0.0f)
+                if (releaseSamples >= releaseLengthSamples)
                 {
                     level = 0.0f;
                     stage = Stage::idle;
@@ -144,21 +152,41 @@ public:
     // The level the next sample will have, without moving on.
     float getLevel() const noexcept { return level; }
 
+    // How long the release still has to run, or 0 outside the release.
     double getRemainingReleaseSeconds() const noexcept
     {
         if (stage != Stage::release)
             return 0.0;
 
-        // Bound the remaining samples using the largest rounding error a float subtraction can
-        // make at this level. The spacing between floats only shrinks as the level falls.
-        const auto rounding = 0.5 * ((double) level - std::nextafter (level, 0.0f));
-        const auto minimumStep = releaseStep - rounding;
-        return minimumStep > 0.0 ? std::ceil (level / minimumStep) / sampleRate
-                                 : std::numeric_limits<double>::infinity();
+        return std::max (0.0, releaseLengthSamples - releaseSamples) / sampleRate;
     }
 
 private:
     enum class Stage { idle, attack, decay, sustain, release };
+
+    // Rounding in a count of samples is far smaller than this, and a level this close to its target is
+    // inaudibly different from it.
+    static constexpr double endTolerance = 1.0e-9;
+
+    // How long an attack still under way takes to finish if Attack is turned down to 0: as long as the
+    // shortest release, so the level doesn't jump to full in one sample. A note that starts with an
+    // attack of 0 still starts at full level.
+    static constexpr double attackCutShortSeconds = 0.005;
+
+    // A time as a whole number of samples, at least one, so a stage ends on the sample its time says
+    // rather than one late because a parameter's value is a hair over a round number.
+    double toSamples (double seconds) const noexcept
+    {
+        return std::max (1.0, std::round (seconds * sampleRate));
+    }
+
+    void beginAttack (double fromLevel) noexcept
+    {
+        stage = Stage::attack;
+        attackStartLevel = fromLevel;
+        attackSamples = 0;
+        attackStep = getAttackStep();
+    }
 
     void beginDecay() noexcept
     {
@@ -167,24 +195,40 @@ private:
         decaySamples = 0;
     }
 
+    // How far the attack rises on each sample: the full range over the attack time.
+    double getAttackStep() const noexcept
+    {
+        return 1.0 / toSamples (settings.attackSeconds > 0.0f ? (double) settings.attackSeconds : attackCutShortSeconds);
+    }
+
     void updateSteps() noexcept
     {
         if (sampleRate <= 0.0)
             return;
 
-        // An attack or decay time of 0 takes a single sample.
-        attackStep = settings.attackSeconds > 0.0f ? (float) (1.0 / (settings.attackSeconds * sampleRate)) : 1.0f;
-        const auto newDecayStep = settings.decaySeconds > 0.0f ? (1.0 - settings.sustainLevel) / (settings.decaySeconds * sampleRate) : 1.0;
+        if (stage == Stage::attack)
+        {
+            // Start counting at the current level when the slope changes.
+            const auto newAttackStep = getAttackStep();
+
+            if (newAttackStep != attackStep)
+                beginAttack (attackStartLevel + attackStep * attackSamples);
+        }
+
+        // A decay time of 0 takes a single sample.
+        const auto newDecayStep = (1.0 - settings.sustainLevel) / toSamples (settings.decaySeconds);
 
         if (stage == Stage::decay)
         {
             // A sustain level above the current decay level is reached by the sustain glide.
-            if (level <= settings.sustainLevel)
+            const auto current = decayStartLevel - decayStep * decaySamples;
+
+            if (current <= settings.sustainLevel)
                 stage = Stage::sustain;
             else if (newDecayStep != decayStep)
             {
                 // Start counting at the current level when the slope changes.
-                decayStartLevel -= decayStep * decaySamples;
+                decayStartLevel = current;
                 decaySamples = 0;
             }
         }
@@ -194,14 +238,20 @@ private:
 
     Settings settings;
     double sampleRate = 0.0;
-    float attackStep = 1.0f;
 
-    // Count samples along the decay so a step smaller than the spacing between floats accumulates.
+    // Each stage counts its samples from where it started, so a step smaller than the spacing between
+    // floats still adds up and every stage takes its time at any sample rate.
+    double attackStep = 1.0;
+    double attackStartLevel = 0.0;
+    int attackSamples = 0;
+
     double decayStep = 1.0;
     double decayStartLevel = 1.0;
     int decaySamples = 0;
 
-    float releaseStep = 0.0f;
+    double releaseStartLevel = 0.0;
+    double releaseLengthSamples = 1.0;
+    int releaseSamples = 0;
     float sustainGlideStep = 1.0f;
     float level = 0.0f;
     Stage stage = Stage::idle;

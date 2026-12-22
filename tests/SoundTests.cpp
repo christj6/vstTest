@@ -1177,6 +1177,42 @@ void testHighResonanceSweepStaysFinite()
 
 } // namespace
 
+void testFilterBypassIndependentOfBlockSize()
+{
+    // A4 through a 440 Hz low-pass at full resonance. The filter is switched off at sample 2,048 and on
+    // again at 2,560, just after its 10 ms fade-out ends at 2,528. Whatever the block size, and even with
+    // an ignored controller splitting the block where the fade ends, it should restart clean.
+    const auto bypassed = [] (int blockSize, bool withController)
+    {
+        std::vector<TimedMessage> events { { 0, noteOn (69) } };
+
+        if (withController)
+            events.push_back ({ 2528, controller (7, 100) });
+
+        return render ({ .blockSize = blockSize,
+                         .numSamples = 9600,
+                         .events = events,
+                         .setUp = [] (juce::AudioProcessor& p)
+                         {
+                             setParameter (p, "filterEnabled", 1.0f);
+                             setParameter (p, "filterCutoff", 440.0f);
+                             setParameter (p, "filterResonance", 100.0f);
+                         },
+                         .beforeEachBlock = [] (juce::AudioProcessor& p, int blockStart)
+                         {
+                             if (blockStart == 2048)
+                                 setParameter (p, "filterEnabled", 0.0f);
+                             else if (blockStart == 2560)
+                                 setParameter (p, "filterEnabled", 1.0f);
+                         } });
+    };
+
+    const auto small = bypassed (32, false), large = bypassed (512, false), split = bypassed (512, true);
+    std::printf ("      32- vs 512-sample blocks: largest difference %.2e; with a controller at 2,528: %.2e\n",
+                 largestDifference (small, large), largestDifference (split, large));
+    check (small == large && split == large, "switching the filter back on just after its fade-out sounds the same at any block size");
+}
+
 void runSoundTests()
 {
     testDefaultWaveformIsSine();
@@ -1236,6 +1272,7 @@ void runSoundTests()
     testEachNoteHasItsOwnFilterEnvelope();
     testFilterEnvelopeBlockSizeIndependence();
     testExtremeFilterEnvelopeStaysFinite();
+    testFilterBypassIndependentOfBlockSize();
 }
 
 } // namespace testing

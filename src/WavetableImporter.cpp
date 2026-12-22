@@ -15,11 +15,14 @@ constexpr auto maxPeak = 3.0f;
 constexpr auto silentRms = 1.0e-6f;
 
 // The whole file as one channel, its channels mixed. Anything that isn't a number becomes silence.
+// Empty if the decoder reports that it couldn't read the audio.
 std::vector<float> readSamples (juce::AudioFormatReader& reader)
 {
     const auto numSamples = (int) reader.lengthInSamples;
     juce::AudioBuffer<float> buffer ((int) reader.numChannels, numSamples);
-    reader.read (&buffer, 0, numSamples, 0, true, true);
+
+    if (! reader.read (&buffer, 0, numSamples, 0, true, true))
+        return {};
 
     std::vector<float> samples ((size_t) numSamples, 0.0f);
 
@@ -51,29 +54,32 @@ std::vector<float> resampleCycle (const std::vector<float>& cycle)
     return resampled;
 }
 
-// Removes a frame's DC offset, and scales it to the sine's RMS, its peak at most maxPeak.
+// Removes a frame's DC offset, and scales it to the sine's RMS, its peak at most maxPeak. Worked out in
+// double precision, so a constant frame comes out exactly silent instead of rounding errors being
+// scaled up into a strong offset.
 void matchFrame (std::vector<float>& frame)
 {
-    const auto numSamples = (float) frame.size();
-    auto sum = 0.0f;
+    const auto numSamples = (double) frame.size();
+    auto sum = 0.0;
 
     for (auto sample : frame)
-        sum += sample;
+        sum += (double) sample;
 
-    auto sumOfSquares = 0.0f, peak = 0.0f;
+    const auto mean = sum / numSamples;
+    auto sumOfSquares = 0.0, peak = 0.0;
 
-    for (auto& sample : frame)
+    for (auto sample : frame)
     {
-        sample -= sum / numSamples;
-        sumOfSquares += sample * sample;
-        peak = std::max (peak, std::abs (sample));
+        const auto centred = (double) sample - mean;
+        sumOfSquares += centred * centred;
+        peak = std::max (peak, std::abs (centred));
     }
 
     const auto rms = std::sqrt (sumOfSquares / numSamples);
-    const auto gain = rms < silentRms ? 0.0f : std::min (sineRms / rms, maxPeak / peak);
+    const auto gain = rms < (double) silentRms ? 0.0 : std::min ((double) sineRms / rms, (double) maxPeak / peak);
 
     for (auto& sample : frame)
-        sample *= gain;
+        sample = (float) (((double) sample - mean) * gain);
 }
 
 } // namespace
@@ -396,9 +402,14 @@ WavetableImporter::Cycles WavetableImporter::readCycles (const juce::File& file)
     if (reader == nullptr)
         return { {}, "it isn't an audio file that can be read" };
 
-    const auto length = reader->lengthInSamples;
+    return readCycles (*reader);
+}
 
-    if (length <= 0 || reader->numChannels <= 0)
+WavetableImporter::Cycles WavetableImporter::readCycles (juce::AudioFormatReader& reader)
+{
+    const auto length = reader.lengthInSamples;
+
+    if (length <= 0 || reader.numChannels == 0)
         return { {}, "it's empty" };
 
     const auto isWholeFrames = length % WaveTable::size == 0;
@@ -409,7 +420,11 @@ WavetableImporter::Cycles WavetableImporter::readCycles (const juce::File& file)
     if (! isWholeFrames && length > maxSingleCycleSamples)
         return { {}, "it isn't a whole number of 2048-sample frames" };
 
-    const auto samples = readSamples (*reader);
+    const auto samples = readSamples (reader);
+
+    if (samples.empty())
+        return { {}, "its audio couldn't be read" };
+
     std::vector<std::vector<float>> frames;
 
     if (isWholeFrames)

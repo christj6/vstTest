@@ -3,6 +3,8 @@
 #include "Parameters.h"
 #include "SynthVoice.h"
 
+#include <algorithm>
+
 namespace boringsynth
 {
 
@@ -118,11 +120,16 @@ void Synth::renderVoices (juce::AudioBuffer<float>& outputAudio, int startSample
 
 void Synth::noteOn (int midiChannel, int midiNoteNumber, float velocity)
 {
-    // With retrigger on, every note starts the LFO from the beginning of its cycle. It fades from
-    // where it had got to over the same 5 ms as the saw's and square's jumps, so notes already
-    // sounding don't jump.
+    // With retrigger on, every note starts the LFO from the beginning of its cycle. If other notes are
+    // sounding, it fades from where it had got to over the same 5 ms as the saw's and square's jumps,
+    // so they don't jump. After silence there's nothing to fade from, so it starts cleanly and every
+    // note played on its own sounds the same whenever it's played.
     if (parameters.retrigger.load() >= 0.5f)
-        lfo.restart (juce::roundToInt (lfoJumpSeconds * getSampleRate()));
+    {
+        const auto anySounding = std::any_of (voices.begin(), voices.end(), [] (auto* voice)
+                                              { return static_cast<const SynthVoice*> (voice)->isSounding(); });
+        lfo.restart (anySounding ? juce::roundToInt (lfoJumpSeconds * getSampleRate()) : 0);
+    }
 
     Synthesiser::noteOn (midiChannel, midiNoteNumber, velocity);
 }

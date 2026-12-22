@@ -2,6 +2,8 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
+
 namespace boringsynth
 {
 
@@ -18,7 +20,7 @@ constexpr int sineLfoShape = 0, triangleLfoShape = 1, sawLfoShape = 2, squareLfo
 // ramps lasting a fixed number of samples whatever the rate, like the amp envelope's shortest release.
 // Elsewhere the square is flat at exactly 1 and -1, and the saw rises in a straight line from -1 to 1.
 //
-// Like Oscillator, it holds only the phase; the caller passes how far it moves on each sample.
+// The caller passes how far the phase moves on each sample.
 //
 // A change of shape, or a restart, can fade from the wave as it was (the "outgoing" wave, which
 // carries on in its old shape from its old phase) to the new one, so nothing jumps. One that comes
@@ -32,6 +34,7 @@ public:
     {
         phase = 0.0;
         fadeRemaining = 0;
+        hasLastValue = false;
     }
 
     // Starts the wave again from newPhase (0 up to 2 pi; by default the beginning of its cycle),
@@ -59,6 +62,11 @@ public:
     // Returns the next value (-1 to 1) and moves the phase on by phaseDelta radians (2 pi times the
     // rate divided by the sample rate). The saw's and square's jumps take jumpSamples samples. LFO
     // rates are far below the sample rate, so wrapping the phase once is always enough.
+    //
+    // The ramps' width in phase depends on the rate, so a change of rate can land the phase somewhere
+    // else on a ramp, or put it on one. The wave therefore never moves faster than a ramp does: two
+    // (the whole range) in jumpSamples. At a steady rate nothing moves that fast except the ramps, which
+    // it leaves exactly as they are; after a sudden change of rate the wave glides there instead.
     float getNextSample (double phaseDelta, double jumpSamples) noexcept
     {
         const auto jumpWidth = phaseDelta * jumpSamples;
@@ -77,8 +85,17 @@ public:
             advance (outgoingPhase, phaseDelta);
         }
 
+        // A rate change also moves the outgoing wave's ramps, so limit the blend the notes hear.
+        if (hasLastValue && jumpSamples > 0.0)
+        {
+            // A little more than a ramp's slope, so rounding never touches the ramps themselves.
+            const auto maxStep = (float) (2.0 * 1.001 / jumpSamples);
+            value = std::clamp (value, lastValue - maxStep, lastValue + maxStep);
+        }
+
         advance (phase, phaseDelta);
         lastValue = value;
+        hasLastValue = true;
         return value;
     }
 
@@ -136,6 +153,7 @@ private:
     int fadeRemaining = 0; // samples of it still to go
 
     float lastValue = 0.0f; // the value getNextSample last returned
+    bool hasLastValue = false;
 
     // Begins fading out the wave as it is now. If a fade began on this same sample, it keeps fading
     // from that fade's outgoing wave, starting over: so a chord, whose notes each restart the LFO on
@@ -146,6 +164,7 @@ private:
         if (crossfadeSamples <= 0)
         {
             fadeRemaining = 0;
+            hasLastValue = false;
             return;
         }
 

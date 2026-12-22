@@ -210,14 +210,14 @@ inline std::vector<float> expectedTableNote (int numSamples, const std::function
     const juce::SharedResourcePointer<boringsynth::WaveformTables> tables;
     const auto& table = tables->get (boringsynth::sineToSawWaveform);
     const auto phaseDelta = juce::MathConstants<double>::twoPi * 440.0 / testSampleRate;
-    const auto level = boringsynth::BandLimitedWaveTable::getLevelFor (phaseDelta);
+    const auto levels = boringsynth::BandLimitedWaveTable::getLevelBlendFor (phaseDelta);
     std::vector<float> expected ((size_t) numSamples);
     double phase = 0.0;
 
     for (int i = 0; i < numSamples; ++i)
     {
         const auto gain = gainAt ? (float) gainAt (i) : 1.0f;
-        expected[(size_t) i] = gain * 0.1f * table.getSample ((float) positionAt (i), level, phase);
+        expected[(size_t) i] = gain * 0.1f * table.getSample ((float) positionAt (i), levels, phase);
         phase = std::fmod (phase + phaseDelta, juce::MathConstants<double>::twoPi);
     }
 
