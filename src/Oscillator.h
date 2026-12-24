@@ -8,11 +8,12 @@ namespace boringsynth
 {
 
 // Produces a waveform one sample at a time by reading a BandLimitedWaveTable. It holds only the wave's
-// phase; the caller decides the pitch on every sample, which is how pitch bends glide. Each sample blends the two table levels that suit that pitch
-// (see BandLimitedWaveTable::getLevelBlendFor), so none of the waveform's harmonics go past the Nyquist
-// frequency and its brightness follows the pitch smoothly. That's the aliasing that matters; reading
-// between a table's points along straight lines leaves faint errors of its own (about -118 dB for a
-// sine), and whatever comes after, such as the output's clipping, can add more.
+// phase; the caller decides the pitch on every sample, which is how pitch bends glide. Each sample
+// blends the two table levels that suit that pitch (see BandLimitedWaveTable::getLevelBlendFor), so
+// none of the waveform's harmonics go past the Nyquist frequency and its brightness follows the pitch
+// smoothly. That's the aliasing that matters; reading between a table's points along straight lines
+// leaves faint errors of its own (about -118 dB for a sine), and whatever comes after, such as the
+// output's clipping, can add more.
 class Oscillator
 {
 public:
@@ -23,10 +24,10 @@ public:
     // Tables must outlive the oscillator. They're shared, so the oscillator never changes them.
     explicit Oscillator (const BandLimitedWaveTable& waveTable) : table (&waveTable) {}
 
-    // Switches to another waveform. With crossfadeSamples of 0 it switches at once, which is right
-    // when a note starts, and ends any fade still under way, even to the same table. Otherwise it fades from what it's playing now to the new
-    // waveform over that many samples, reading them at the same phase. A change part-way through a fade
-    // starts from the blend being heard.
+    // Switches to another waveform. With crossfadeSamples of 0 it switches at once, which is right when
+    // a note starts, and ends any fade still under way, even to the same table. Otherwise it fades from
+    // what it's playing now to the new waveform over that many samples, reading them at the same phase.
+    // A change part-way through a fade starts from the blend being heard.
     void setTable (const BandLimitedWaveTable& newTable, int crossfadeSamples) noexcept
     {
         if (crossfadeSamples <= 0)
