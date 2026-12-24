@@ -67,7 +67,7 @@ Aliasing can add frequencies unrelated to the note. During an upward bend, an al
 
 ## 4. Wave tables and band-limiting
 
-*`WaveTable.h`, `BandLimitedWaveTable.cpp`, `MultiFrameWaveTable.h`, `Waveforms.cpp`, `WavetableLibrary.cpp`*
+*`WaveTable.h`, `BandLimitedWaveTable.cpp`, `Waveforms.cpp`*
 
 ### Reading a wave from a table
 
@@ -121,47 +121,13 @@ $$y = y_k + w\,(y_{k+1} - y_k), \qquad w = \frac{u_k - x}{u_k - \ell_k}, \text{ 
 
 As the pitch rises, $x$ falls from $u_k$ to $\ell_k$ and $w$ rises from 0 to 1, so the note arrives at the next level already playing it: the harmonics between $\ell_{k+1}$ and $\ell_k$ fade out gradually. For A4 at 48 kHz, $x = 54.5$ between level 5's 32 and level 4's 64, so $w = 0.30$: harmonics 17 to 32 play at 70 %.
 
-A4 at 48 kHz omits 22 of the 54 harmonics that fit, from 33 to 54 (14.5 to 23.8 kHz). Harmonics 17 to 32 remain at reduced amplitude. The difference depends on the source. A sine has only the fundamental, while a frame made entirely of upper harmonics can fade to silence.
+A4 at 48 kHz omits 22 of the 54 harmonics that fit, from 33 to 54 (14.5 to 23.8 kHz). Harmonics 17 to 32 remain at reduced amplitude. A sine has only the fundamental, so it loses nothing.
 
-Each frame's ladder (see below) costs 11 levels × 2,049 samples × 4 bytes, about 90 KB. The four basic waveforms and the wavetables' 168 frames come to about 15 MB, built once and shared by every voice of every copy of the plug-in.
+Each waveform's ladder costs 11 levels × 2,049 samples × 4 bytes, about 90 KB. The four come to about 360 KB, built once and shared by every voice of every copy of the plug-in.
 
 ### Overshoot at the jumps
 
 Cutting off a wave's harmonics makes it ripple next to each jump and overshoot it, by about 9 % of the jump's size, however many harmonics are kept. This is the **Gibbs phenomenon**. A saw or square jumps by 2, so its band-limited version peaks near 1.18, not 1. That's exact maths, not a fault: it's what a perfectly band-limited jump looks like.
-
-### Frames and Position
-
-A **wavetable** is a stack of $F$ cycles, its **frames**, each with its own ladder of levels. Position $x$ runs from 0 to 1. The two adjacent frames use the same phase and level weights. Their samples combine as follows.
-
-$$y = y_j + (q - j)\,(y_{j+1} - y_j), \qquad q = x\,(F - 1), \quad j = \lfloor q \rfloor$$
-
-Exactly on a frame, $q - j = 0$, only that frame is read, so a waveform of one frame ($F = 1$) is unchanged at any Position.
-
-The note's $x$ is the knob's position $k$, moved by its own envelope $e$ (0 to 1) at amount $A$ (−1 to 1), and by the LFO $u$ at depth $d$ (section 9), limited to the table:
-
-$$x = \min\bigl(1, \max(0,\ k + A e + d u)\bigr)$$
-
-Sine to Saw's $F = 8$ frames are a straight blend of the sine and the loudness-matched saw (section 5), $a$ of the way from one to the other, with $a = f / 7$ for frame $f$:
-
-$$y_f(\varphi) = g_f\,\bigl(\sin\varphi + a\,(\sqrt{1.5}\,\text{saw}(\varphi) - \sin\varphi)\bigr)$$
-
-Each frame's gain $g_f$ scales it to the sine's RMS. The two ends aren't independent (they share a fundamental), so a blend is a little quieter than either: about 0.5 dB midway without $g_f$.
-
-The other built-in wavetables are also scaled frame by frame like this. With $a$ from 0 at the first frame to 1 at the last, and $x$ the phase measured from $-\pi$ to $\pi$:
-
-| Wavetable | Frames | One frame, before scaling |
-|---|---|---|
-| Pulse Width | 16 | $\operatorname{sign} x$ where $\lvert x \rvert < \pi (1 - \tfrac{7}{8} a)$, otherwise 0 |
-| Hard Sync | 32 | $\sin\bigl((1 + 7a)\,x\bigr)$ |
-| FM Sweep | 16 | $\sin(\varphi + 6a \sin \varphi)$ |
-| FM Hollow | 16 | $\sin(\varphi + 6a \sin 2\varphi)$: its sidebands land only on odd harmonics |
-| Wavefold | 32 | $\sin\bigl((0.1 + 11.9a) \sin \varphi\bigr)$ |
-| Formant | 16 | $\sum_{n=1}^{48} \pm e^{-(\log_2 n - c)^2 / 0.5} \sin n\varphi$, with $c = a \log_2 12$ and the sign changing every two harmonics, which keeps its peak down |
-| Harmonics | 32 | $\sqrt{1-t}\,\sin k\varphi + \sqrt{t}\,\sin (k+1)\varphi$, with $k + t = 1 + 7a$ |
-
-Each is odd in $\varphi$, so it's a sum of sines alone: zero at $\varphi = 0$, with no DC offset.
-
-Imported frames can start away from zero. If the first sample of any frame at any level has a magnitude of $10^{-4}$ or more, each note on that table fades in over 5 ms. The blend can also change loudness even when two frames have the same RMS. A sine and its inverted copy cancel halfway between the frames.
 
 ## 5. Making the waveforms equally loud: RMS
 
@@ -224,7 +190,7 @@ with $e_\text{amp}$ the amp envelope (0 to 1) and $g_\text{LFO}$ the LFO's tremo
 
 *`Envelope.h`*
 
-The amp, position and filter envelopes use straight lines for attack, decay and release. For a duration $T$ in seconds, let $N(T) = \max(1, \mathrm{round}(T f_s))$ be the number of samples. Each timed stage counts samples from the start of its current slope.
+The amp and filter envelopes use straight lines for attack, decay and release. For a duration $T$ in seconds, let $N(T) = \max(1, \mathrm{round}(T f_s))$ be the number of samples. Each timed stage counts samples from the start of its current slope.
 
 | Stage | Step per sample |
 |---|---|
@@ -304,7 +270,6 @@ With depth $d$ (0 to 1) and the LFO's value $u$ (−1 to 1):
 | Pitch | Multiplies the pitch by $2^{\,d^2 u}$: up to an octave either way. Squared, so most of the knob covers the small depths vibrato uses: 20 % is about ½ semitone. |
 | Volume | Multiplies the level by $1 - \tfrac{d}{2}(1 - u)$: full level at the LFO's peak, down to $1 - d$ at its trough. Never above 1. |
 | Filter cutoff | Moves it by $4 d u$ octaves. |
-| Position | Moves it by $d u$ of the whole table (section 4). |
 
 The mod wheel $m$ (0 to 1) adds to the depth: $d = \min(1, d_\text{knob} + d_\text{wheel} \cdot m)$.
 

@@ -120,30 +120,8 @@ void testFactoryPresetsAreValid()
 
     // Hosts save a project's program by its position, so the order is permanent. Spelled out on purpose.
     check (names == juce::StringArray { "Init", "Soft Pad", "Pluck Bass", "Squelch", "Tremolo Organ", "Wobble Bass", "Vibrato Lead",
-                                        "Chopped Chords", "Sub Bass", "Hollow Reed", "Sync Stab", "Vowel Pad", "Folded Bass" },
+                                        "Chopped Chords", "Sub Bass" },
            "the factory presets are in their permanent order, new ones at the end");
-}
-
-void testWavetablePresets()
-{
-    // Each is on a wavetable, away from its first frame, and plays.
-    bool allRight = true;
-
-    for (int index = 9; index <= 12; ++index)
-    {
-        auto synth = createSynth();
-        synth->getPresetManager().loadFactoryPreset (index);
-        const auto output = render ({ .numSamples = 48000, .events = heldNote,
-                                      .setUp = [index] (juce::AudioProcessor& p)
-                                      {
-                                          dynamic_cast<boringsynth::BoringSynthProcessor&> (p).getPresetManager().loadFactoryPreset (index);
-                                      } });
-        const auto level = rmsOf (std::vector<float> (output.begin() + 24000, output.end()));
-        std::printf ("      %s: RMS %.4f\n", boringsynth::getFactoryPresets()[(size_t) index].name, level);
-        allRight = allRight && getParameter (*synth, "waveform") >= 4.0f && getParameter (*synth, "wavetablePosition") > 0.0f && level > 0.005;
-    }
-
-    check (allRight, "the wavetable presets are on a wavetable, away from its first frame, and play");
 }
 
 void testInitSoundsLikeANewPlugIn()
@@ -243,6 +221,50 @@ void testOlderPresetFillsInDefaults()
                                && parameterOf (*synth, "modWheelLfoDepth").getValue() == parameterOf (*synth, "modWheelLfoDepth").getDefaultValue();
     check (loaded && missingAtDefault && std::abs (getParameter (*synth, "volume") - volumeInFile) < 0.01f,
            "a preset missing some parameters loads them at their defaults, and the rest from the file");
+}
+
+void testPresetsWithWavetables()
+{
+    // A preset version 1 saved on a wavetable (Hard Sync), with the LFO on Position, loads on the nearest
+    // basic waveform with the LFO doing nothing. The file itself is left alone.
+    TemporaryPresetFolder temporary;
+    auto synth = createSynth();
+    auto& presets = synth->getPresetManager();
+    presets.setUserPresetFolder (temporary.folder);
+    setParameter (*synth, "volume", -9.0f);
+    setParameter (*synth, "lfoDepth", 50.0f);
+
+    auto xml = presets.createPresetXml();
+    xml->setAttribute ("stateVersion", 1);
+    xml->getChildByAttribute ("id", "waveform")->setAttribute ("value", 6.0);
+    xml->getChildByAttribute ("id", "lfoDestination")->setAttribute ("value", 3.0);
+    xml->createNewChildElement ("ImportedWavetable")->setAttribute ("name", "table.wav");
+    temporary.folder.createDirectory();
+    const auto file = temporary.folder.getChildFile ("Tearing.xml");
+    xml->writeTo (file);
+    const auto before = file.loadFileAsString();
+
+    presets.loadFactoryPreset (0);
+    const auto loaded = presets.loadUserPreset ("Tearing");
+    check (loaded && getParameter (*synth, "waveform") == 2.0f && getParameter (*synth, "lfoDestination") == 0.0f
+               && getParameter (*synth, "lfoDepth") == 0.0f && std::abs (getParameter (*synth, "volume") + 9.0f) < 0.01f
+               && file.loadFileAsString() == before,
+           "a preset on a wavetable loads on the nearest basic waveform, leaving its file alone");
+
+    // A project on a factory preset that's gone (Sync Stab was at 10) keeps the name, off the factory list.
+    juce::MemoryBlock state;
+    synth->getStateInformation (state);
+    auto project = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    project->setAttribute ("presetName", "Sync Stab");
+    project->setAttribute ("factoryPreset", 10);
+    juce::AudioProcessor::copyXmlToBinary (*project, state);
+    auto reopened = createSynth();
+    reopened->setStateInformation (state.getData(), (int) state.getSize());
+    const auto volume = getParameter (*reopened, "volume");
+    reopened->setCurrentProgram (10);
+    check (reopened->getPresetManager().getCurrentPresetName() == "Sync Stab" && reopened->getCurrentProgram() == reopened->getNumPrograms() - 1
+               && getParameter (*reopened, "volume") == volume,
+           "a project on a factory preset that's gone keeps its settings, and the host sees the user-preset program");
 }
 
 void testBadPresetFilesAreRefused()
@@ -366,7 +388,7 @@ void testNewerProjectIsPreserved()
         return;
     }
 
-    xml->setAttribute ("stateVersion", 2);
+    xml->setAttribute ("stateVersion", boringsynth::currentStateVersion + 1);
     xml->createNewChildElement ("FutureSettings")->setAttribute ("value", "Keep this");
     juce::MemoryBlock newer;
     juce::AudioProcessor::copyXmlToBinary (*xml, newer);
@@ -533,11 +555,11 @@ void testProjectDetailsStayOutOfPresets()
 void runPresetTests()
 {
     testFactoryPresetsAreValid();
-    testWavetablePresets();
     testInitSoundsLikeANewPlugIn();
     testFactoryPresetSetsItsSettings();
     testUserPresetRoundTrip();
     testOlderPresetFillsInDefaults();
+    testPresetsWithWavetables();
     testBadPresetFilesAreRefused();
     testPresetNamesAreMadeSafe();
     testUserPresetList();

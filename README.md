@@ -2,13 +2,13 @@
 
 BoringSynth is a VST3 instrument with one oscillator per voice and up to 16 voices. Start with **Init** and play a key. You get a sine wave at the note's pitch, with instant attack and about 5 ms of release. The filter is off, the LFO depth is zero and velocity has no effect. The output is mono, with the same signal on both channels in stereo.
 
-[Build](#how-to-build-the-plug-in) · [Install](#how-to-install-the-plug-in) · [Controls](#controls) · [Import a wavetable](#importing-a-wavetable) · [Presets](#presets) · [Tests](#running-the-tests)
+[Build](#how-to-build-the-plug-in) · [Install](#how-to-install-the-plug-in) · [Controls](#controls) · [Presets](#presets) · [Tests](#running-the-tests)
 
-![The BoringSynth window: a preset menu and Save button along the top, then Global, Oscillator, Amp Envelope, Position Envelope, Filter Envelope, Filter and LFO groups of knobs, menus and tick boxes](docs/editor.png)
+![The BoringSynth window: a preset menu and Save button along the top, then Global, Oscillator, Amp Envelope, Filter Envelope, Filter and LFO groups of knobs, menus and tick boxes](docs/editor.png)
 
 ## Controls
 
-The window shows all 33 parameters. Your DAW can automate them and save them with the project. Drag the bottom-right corner to resize the window from 75% to 200%. The project stores the size for the next time you open the window.
+The window shows all 27 parameters. Your DAW can automate them and save them with the project. Drag the bottom-right corner to resize the window from 75% to 200%. The project stores the size for the next time you open the window.
 
 Drag a knob vertically or horizontally, double-click to reset it, or click its value to type. **A time without a unit now means milliseconds**, so `250`, `250 ms` and `0.25 s` all mean a quarter of a second. Frequencies default to Hz. For a 1,200 Hz cutoff you can type `1200`, `1.2k` or `1.2 kHz`. For Volume, `-6` and `-6 dB` set the same gain. Type `-inf` to mute. Percentages accept `25` or `25 %`. An invalid entry leaves the setting alone. This change to typed times has no effect on saved settings or automation.
 
@@ -33,30 +33,15 @@ Other controllers, including sostenuto and soft pedal, have no assigned action. 
 
 ### Oscillator
 
-**Waveform** selects Sine (default), Triangle, Saw, Square, one of eight built-in wavetables or [Imported](#importing-a-wavetable). The built-in cycles are matched for average power. They can have different peaks and perceived loudness. Changing Waveform crossfades over 10 ms. Changing it again during the fade starts from the current blend. The synth can fade out four distinct waveforms at once. If a fifth joins the blend, it drops the smallest share and rescales the others, which can cause a jump.
+**Waveform** selects Sine (default), Triangle, Saw or Square. They're matched for average power, but can have different peaks and perceived loudness. Changing Waveform crossfades over 10 ms. Changing it again during the fade starts from the current blend.
 
-A wavetable holds a series of cycles called frames. **Position** (Wavetable Position in the DAW) runs from the first frame at 0% (default) to the last at 100%, blending neighbouring frames. A new note starts at the current setting. Held notes follow changes over 20 ms. Position and its envelope are enabled only for tables with more than one frame.
-
-| Wavetable | What changes as Position rises |
-|---|---|
-| Sine to Saw | A sine gradually turns into a saw. |
-| Pulse Width | A square narrows into shorter positive and negative pulses. |
-| Hard Sync | A sine fits more cycles into the same period, up to eight, restarting each period. |
-| FM Sweep | A sine gains a brighter, more metallic tone as the amount of frequency modulation in the stored wave increases. |
-| FM Hollow | A similar sweep using only odd harmonics. |
-| Wavefold | A nearly pure sine folds back on itself more and more. |
-| Formant | A group of strong harmonics moves up from the fundamental, giving a vowel-like sound. |
-| Harmonics | The sound moves from the fundamental to the eighth harmonic. The ends are pure. At intermediate positions up to three neighbouring harmonics can overlap. |
-
-**The picture shows one source cycle.** It uses the most detailed version of the table, scaled to the largest peak across its frames, before pitch-dependent filtering, the note's filter or volume changes. The marker follows the newest active note's Position, including its envelope and LFO, or the knob when idle. The display refreshes up to 30 times a second.
-
-To reduce aliasing, higher notes use versions of the waveform with fewer harmonics. The oscillator blends neighbouring versions as pitch rises, fading out the top harmonics before they reach half the sample rate. In exchange, a note leaves out some harmonics that would still fit, and plays its highest remaining ones more softly. At 48 kHz, a saw on A4 keeps 32 harmonics and plays the 17th to 32nd at 70%. Wavetables built from high harmonics, such as Harmonics near 75% Position, fade out gradually towards the top of the keyboard.
+To reduce aliasing, higher notes use versions of the waveform with fewer harmonics. The oscillator blends neighbouring versions as pitch rises, fading out the top harmonics before they reach half the sample rate. In exchange, a note leaves out some harmonics that would still fit, and plays its highest remaining ones more softly. At 48 kHz, a saw on A4 keeps 32 harmonics and plays the 17th to 32nd at 70%.
 
 ### Envelopes
 
-Every note starts three independent envelopes. Attack rises to full level, decay falls to the sustain level, and release falls from the current level to zero when you let go of the key or lift the pedal. The stages are straight lines. Only the **Amp Envelope** determines how long the note lasts.
+Every note starts two independent envelopes. Attack rises to full level, decay falls to the sustain level, and release falls from the current level to zero when you let go of the key or lift the pedal. The stages are straight lines. Only the **Amp Envelope** determines how long the note lasts.
 
-| Control | Range | Amp default | Position and Filter defaults |
+| Control | Range | Amp default | Filter default |
 |---|---|---|---|
 | Attack | 0–10 s | 0 ms | 0 ms |
 | Decay | 5 ms–10 s | 200 ms | 300 ms |
@@ -65,8 +50,7 @@ Every note starts three independent envelopes. Attack rises to full level, decay
 
 The time knobs reach half a second at their midpoint. Changes apply to sounding notes, but a release already in progress keeps its original slope. While holding at sustain, a full-range change takes about 20 ms and smaller moves take less time. The synth rounds nonzero attack, decay and release times to the nearest sample, with a minimum of one sample. A note that starts with Attack at 0 starts at full level. If you turn Attack down to 0 while a note is still rising, it finishes rising within 5 ms instead of jumping.
 
-- **Amount** in Position Envelope (Position Env Amount) runs from −100% to +100% of the table, default 0%. The envelope and LFO add to the knob setting, then Position stops at either end. Try FM Sweep at 0% Position and +60% Amount for a bright strike that settles to a sine.
-- **Amount** in Filter Envelope (Filter Env Amount) runs from −8 to +8 octaves, default 0. With the filter on, try a low cutoff and +3 or +4 octaves for a plucked bass. Both Amount knobs glide over 20 ms.
+- **Amount** in Filter Envelope (Filter Env Amount) runs from −8 to +8 octaves, default 0. With the filter on, try a low cutoff and +3 or +4 octaves for a plucked bass. The Amount knob glides over 20 ms.
 
 ### Filter
 
@@ -92,7 +76,6 @@ One low-frequency oscillator runs continuously and moves one **Destination** for
 | Pitch (default) | Vibrato up to ±12 × d² semitones | ±3 semitones |
 | Volume | Tremolo between full gain and 1 − d | Half to full gain |
 | Filter Cutoff | Up to ±4 × d octaves while the filter is on | ±2 octaves |
-| Position | Up to ±d of the table on a multi-frame waveform | Sweeps the whole table from a centre setting of 50% |
 
 **Shape** selects Sine (default), Triangle, Saw or Square. At a steady rate the saw's drop and the square's edges are straight 5 ms ramps. The synth limits how fast the LFO output can change, including during a rate change or a fade. Changing Shape or Destination crossfades over 10 ms.
 
@@ -104,48 +87,37 @@ One low-frequency oscillator runs continuously and moves one **Destination** for
 - With Retrigger off, the LFO follows song position during playback when the host supplies it. A position correction fades in over 5 ms. When stopped or without a position, the LFO runs freely at the synced rate. With Retrigger on, notes restart the cycle at that rate.
 - At `1/32` the LFO reaches 50 Hz at 375 BPM. While capped, it keeps running at 50 Hz through continuous tempo changes. A detected seek can still move its phase.
 
-## Importing a wavetable
-
-Choose **Load wavetable...** and select a WAV, AIFF or FLAC file. The file loads in the background. The label beside the button shows the file name, a loading message or an error. A successful load selects **Imported** even if you closed the window. Loading a preset or restoring a project cancels a pending import. A new table crossfades in over 10 ms under held notes. With no table loaded, Imported plays a sine.
-
-The importer mixes the channels to mono and counts samples per channel. It applies these rules in order.
-
-1. A whole number of 2,048-sample frames, from 1 to 256, becomes that many frames. A 4,096-sample file gives two frames and an 8,192-sample file gives four.
-2. Other nonempty files up to 8,192 samples become one cycle, resampled to 2,048 points by linear interpolation.
-3. Other lengths are refused.
-
-For the most predictable results, supply **2,048 samples per cycle**. Reducing a longer cycle can fold high harmonics into the sound. The importer removes each frame's DC offset and scales it towards the sine's average power, limiting the frame's peak to three times the sine's before band-limiting. A frame that is only a constant offset becomes silence. If the decoder reports a read error, the synth shows the error and keeps the current table.
-
-If any frame starts away from zero at any playback level (magnitude at least 0.0001), the whole table gets an extra 5 ms fade-in on each note.
-
-Frames can cancel as they blend. A sine and its inverted copy are silent halfway between them. The Position readout shows tenths of a percent, so on a 256-frame table the first frame, the midpoint between the first two frames and the second frame read 0.0, 0.2 and 0.4.
-
 ## Presets
 
-**Factory presets** are Init, Soft Pad, Pluck Bass, Squelch, Tremolo Organ, Wobble Bass, Vibrato Lead, Chopped Chords, Sub Bass, Hollow Reed, Sync Stab, Vowel Pad and Folded Bass. Try moving the mod wheel on Vibrato Lead. Chopped Chords pulses in sixteenths and restarts the pulse on each note.
+**Factory presets** are Init, Soft Pad, Pluck Bass, Squelch, Tremolo Organ, Wobble Bass, Vibrato Lead, Chopped Chords and Sub Bass. Try moving the mod wheel on Vibrato Lead. Chopped Chords pulses in sixteenths and restarts the pulse on each note.
 
 **Save...** asks for a name and checks before replacing an existing preset. The plug-in removes characters it can't use in a file name. It saves user presets as `.xml` files in `BoringSynth/Presets` under your system's Documents folder. Rename or delete the files there to manage them. The menu reads the folder each time it opens. Parameters missing from older presets take their default values. The plug-in refuses presets with a newer format version.
 
 The menu keeps showing the last preset name after you turn a knob. **Choosing it again in the plug-in reloads its saved settings.** A host repeating the current program leaves edits alone. Hosts that show programs can list the factory presets and one extra entry, **(User preset)**. Choosing that entry loads nothing.
 
-### What happens to an imported table
-
-| Action | Result |
-|---|---|
-| Save a project or user preset | Includes the loaded table's processed frames, even if a different waveform is selected. A 256-frame table adds about 2.8 MB. The original file can move or disappear. |
-| Load a project or preset with a table | Rebuilds the saved table before returning to the host. |
-| Load a project without a table | Clears the table. Imported plays a sine. |
-| Load a factory preset or a user preset without a table | Keeps the current table. A preset saved on Imported with no table can therefore sound different after you load a file. |
-
-If an embedded table is truncated or has an invalid frame count, the rest of the settings can still load. The table is cleared, the error appears by **Load wavetable...** and Imported plays a sine. The menu can still show the damaged preset as loaded.
-
 ### Reopening a project
 
 The project remembers the selected preset and the editor size. Loading a preset leaves the window size alone.
 
-If the project's plug-in state uses a newer format, BoringSynth keeps playing its current settings and the menu shows **(Project from a newer BoringSynth)**. When the parameters, preset identity and imported table match what was active when the warning appeared, saving returns the original plug-in data unchanged. Resizing the window alone does not count as an edit.
+If the project's plug-in state uses a newer format, BoringSynth keeps playing its current settings and the menu shows **(Project from a newer BoringSynth)**. When the parameters and preset identity match what was active when the warning appeared, saving returns the original plug-in data unchanged. Resizing the window alone does not count as an edit.
 
 **Saving with different settings replaces the newer plug-in data.** Save a copy of the project if you want to keep both. Returning the settings to their original values before saving restores the warning and the original data.
+
+### Projects and presets that used wavetables
+
+Earlier versions also had eight built-in wavetables, a Position control with its own envelope, and wavetables imported from files. That version is kept on the [`wavetables` branch](https://github.com/christj6/vstTest/tree/wavetables). Projects and presets saved with it still load here, with these changes.
+
+| Saved setting | What it becomes |
+|---|---|
+| Sine to Saw, Hard Sync, FM Sweep or Formant | Saw |
+| Pulse Width, FM Hollow or Wavefold | Square |
+| Harmonics or Imported | Sine |
+| LFO Destination set to Position | LFO Depth and Mod Wheel at 0%, so the LFO has no effect |
+| Position, its envelope and any imported table | Dropped |
+
+**Saving the project replaces what was dropped.** Keep a copy if you may want the wavetable sound back. Loading a preset leaves its file alone. The `wavetables` version can't open projects or presets saved by this one.
+
+Automation of Waveform or LFO Destination recorded in an earlier version can land on a different choice, because those menus are now shorter.
 
 ## How to build the plug-in
 
@@ -263,9 +235,8 @@ The [Tests target](tests/CMakeLists.txt) builds the processor and editor directl
 | Tests | Examples of what they check |
 |---|---|
 | [Notes](tests/NoteTests.cpp), [controls](tests/ControlTests.cpp), [sound](tests/SoundTests.cpp) | MIDI timing, pedals, stealing voices, pitch bend, velocity, envelopes, filter modulation and matching renders across selected block sizes |
-| [LFO](tests/LfoTests.cpp), [oscillator](tests/OscillatorTests.cpp), [envelope](tests/EnvelopeTests.cpp), [filter](tests/FilterTests.cpp) | Shapes, timing, sync, selected harmonics, frame blends, frequency response and stability during sweeps |
-| [Parameters](tests/ParameterTests.cpp), [editor](tests/EditorTests.cpp), [presets](tests/PresetTests.cpp) | Saved IDs and values, control connections, resizing, preset selection and newer project formats |
-| [Import](tests/ImportTests.cpp) | Sample files, channel mixing, levels, crossfades, table lifetime, recovery from damaged project data and restoring embedded frames |
+| [LFO](tests/LfoTests.cpp), [oscillator](tests/OscillatorTests.cpp), [envelope](tests/EnvelopeTests.cpp), [filter](tests/FilterTests.cpp) | Shapes, timing, sync, selected harmonics, frequency response and stability during sweeps |
+| [Parameters](tests/ParameterTests.cpp), [editor](tests/EditorTests.cpp), [presets](tests/PresetTests.cpp) | Saved IDs and values, control connections, resizing, preset selection, and projects from older and newer versions |
 | [Render tool](tests/RenderTool.cpp), [reference render](tests/ReferenceRender.cpp) | MIDI timing and tempo changes, render tails, output files, numeric arguments and comparison tolerances |
 
 The [roadmap](docs/ROADMAP.md#next) lists known cases outside those checks, including possible heap allocations during voice stealing and long SysEx messages.
@@ -300,7 +271,7 @@ Compare builds on the same machine with the same toolchain and configuration. Ke
 ./build/tests/Tests_artefacts/Release/Tests --benchmark
 ```
 
-The [benchmark](tests/Benchmark.cpp) measures 11 cases, one idle and ten with 16 notes. They cover sine, saw, wavetable position, pitch changes and filter sweeps. Each case renders about 30 seconds at 48 kHz in 512-sample blocks. The figures use the fastest of three runs and report average time per block. Individual blocks can take longer. Compare Release builds on the same computer under similar load.
+The [benchmark](tests/Benchmark.cpp) measures 8 cases, one idle and seven with 16 notes. They cover sine, saw, pitch changes and filter sweeps. Each case renders about 30 seconds at 48 kHz in 512-sample blocks. The figures use the fastest of three runs and report average time per block. Individual blocks can take longer. Compare Release builds on the same computer under similar load.
 
 ### Looking at the window without a DAW
 
@@ -342,16 +313,15 @@ BoringSynth uses [JUCE](https://juce.com) 9.0.3 and [CMake](CMakeLists.txt). Bef
 
 | Source | Responsibility |
 |---|---|
-| [BoringSynthProcessor](src/BoringSynthProcessor.cpp) | Audio callback, Volume, output clipping, project state and selecting a finished import |
-| [BoringSynthEditor](src/BoringSynthEditor.cpp) | Window layout, controls, preset menu and file chooser |
-| [Parameters.h](src/Parameters.h) and [Parameters.cpp](src/Parameters.cpp) | Parameter IDs, ranges, defaults and value text |
+| [BoringSynthProcessor](src/BoringSynthProcessor.cpp) | Audio callback, Volume, output clipping and project state |
+| [BoringSynthEditor](src/BoringSynthEditor.cpp) | Window layout, controls and preset menu |
+| [Parameters.h](src/Parameters.h) and [Parameters.cpp](src/Parameters.cpp) | Parameter IDs, ranges, defaults and value text, and converting older projects |
 | [PresetManager](src/PresetManager.cpp) and [FactoryPresets](src/FactoryPresets.cpp) | Saving and loading user presets, built-in settings and the current preset |
 | [Synth](src/Synth.cpp) and [SynthVoice](src/SynthVoice.cpp) | MIDI, shared modulation, one playing note per voice and fades for stolen notes |
 | [Envelope](src/Envelope.h), [Filter](src/Filter.h) and [Lfo](src/Lfo.h) | Linear ADSR stages, resonant state-variable filter and LFO shapes |
 | [Oscillator](src/Oscillator.h) | Phase, pitch-dependent table selection and waveform crossfades |
-| [Waveforms](src/Waveforms.cpp) and [WavetableLibrary](src/WavetableLibrary.cpp) | Basic waves and built-in tables shared across plug-in instances |
-| [WavetableImporter](src/WavetableImporter.cpp) and [WavetableDisplay](src/WavetableDisplay.cpp) | File loading, embedded frames, table lifetime and the source preview |
-| [MultiFrameWaveTable](src/MultiFrameWaveTable.h), [BandLimitedWaveTable](src/BandLimitedWaveTable.cpp) and [WaveTable](src/WaveTable.h) | Frame blending, FFT filtering and interpolating samples within a cycle |
+| [Waveforms](src/Waveforms.cpp) | The four waveforms' shapes and loudness, and the tables shared across plug-in instances |
+| [BandLimitedWaveTable](src/BandLimitedWaveTable.cpp) and [WaveTable](src/WaveTable.h) | FFT filtering and interpolating samples within a cycle |
 
 ## Code style
 

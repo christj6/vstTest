@@ -1,7 +1,5 @@
 #include "Waveforms.h"
 
-#include "WavetableLibrary.h"
-
 namespace boringsynth
 {
 
@@ -54,19 +52,14 @@ WaveformTables::WaveformTables()
 {
     tables.reserve ((size_t) waveformNames.size());
 
-    for (int waveform = 0; waveform < firstWavetable; ++waveform)
+    for (int waveform = 0; waveform < waveformNames.size(); ++waveform)
     {
         const auto gain = waveformGain (waveform);
-        tables.emplace_back (std::vector<std::vector<float>> { sampleCycle ([waveform, gain] (double phase) { return gain * waveformShape (waveform, phase); }) });
+        tables.emplace_back (sampleCycle ([waveform, gain] (double phase) { return gain * waveformShape (waveform, phase); }));
     }
-
-    for (auto& wavetable : makeWavetables())
-        tables.push_back (std::move (wavetable));
-
-    jassert ((int) tables.size() == importedWaveform);
 }
 
-const MultiFrameWaveTable& WaveformTables::get (int waveform) const noexcept
+const BandLimitedWaveTable& WaveformTables::get (int waveform) const noexcept
 {
     return tables[(size_t) (juce::isPositiveAndBelow (waveform, (int) tables.size()) ? waveform : sineWaveform)];
 }

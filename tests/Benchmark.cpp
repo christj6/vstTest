@@ -85,33 +85,6 @@ int runBenchmark()
         { "16 notes, saw, pitch wheel moving", true, true,
           [] (juce::AudioProcessor& p) { setParameter (p, "waveform", 2.0f); } },
 
-        // A wavetable between two frames: every voice reads both, on every sample.
-        { "16 notes, Sine to Saw, Position 50 %", true, false,
-          [] (juce::AudioProcessor& p)
-          {
-              setParameter (p, "waveform", 4.0f);
-              setParameter (p, "wavetablePosition", 50.0f);
-          } },
-
-        // The LFO sweeping a wavetable: every voice works out Position on every sample, and reads two frames.
-        { "16 notes, Sine to Saw, LFO on Position", true, false,
-          [] (juce::AudioProcessor& p)
-          {
-              setParameter (p, "waveform", 4.0f);
-              setParameter (p, "wavetablePosition", 50.0f);
-              setParameter (p, "lfoDepth", 50.0f);
-              setParameter (p, "lfoDestination", 3.0f);
-          } },
-
-        // The Position envelope, on every note, for as long as it's in its attack or decay.
-        { "16 notes, Sine to Saw, Position env", true, false,
-          [] (juce::AudioProcessor& p)
-          {
-              setParameter (p, "waveform", 4.0f);
-              setParameter (p, "positionAttack", 10.0f);
-              setParameter (p, "positionEnvAmount", 100.0f);
-          } },
-
         // The filter on, but nothing moving it: the cost of running it, and no more.
         { "16 notes, saw, filter still", true, false,
           [] (juce::AudioProcessor& p)

@@ -8,8 +8,8 @@ namespace boringsynth
 {
 
 // The LFO's shapes, in the order the LFO Shape parameter lists them. A DAW saves the choice as its
-// position in this list, so the order is permanent: new shapes go at the end. They have the first four
-// waveforms' names, but the list is its own, as wavetables can be waveforms and can't be LFO shapes.
+// position in this list, so the order is permanent: new shapes go at the end. They have the
+// waveforms' names, but the list is its own, so a waveform can be added without becoming an LFO shape.
 inline const juce::StringArray lfoShapeNames { "Sine", "Triangle", "Saw", "Square" };
 constexpr int sineLfoShape = 0, triangleLfoShape = 1, sawLfoShape = 2, squareLfoShape = 3;
 

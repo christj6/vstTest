@@ -12,17 +12,6 @@ constexpr const char* velocitySensitivityId = "velocitySensitivity";
 constexpr const char* pitchBendRangeId = "pitchBendRange";
 constexpr const char* waveformId = "waveform";
 
-// Where to read in a wavetable's frames, from the first to the last. It does nothing to a waveform of
-// a single frame.
-constexpr const char* wavetablePositionId = "wavetablePosition";
-
-// The Position envelope, which moves each note's wavetable position over time.
-constexpr const char* positionAttackId = "positionAttack";
-constexpr const char* positionDecayId = "positionDecay";
-constexpr const char* positionSustainId = "positionSustain";
-constexpr const char* positionReleaseId = "positionRelease";
-constexpr const char* positionEnvAmountId = "positionEnvAmount";
-
 // The amp (volume) envelope. "amp" to tell it apart from the filter envelope below.
 constexpr const char* ampAttackId = "ampAttack";
 constexpr const char* ampDecayId = "ampDecay";
@@ -72,8 +61,8 @@ constexpr const char* modWheelLfoDepthId = "modWheelLfoDepth";
 
 // What the LFO can move, in the order the LFO Destination parameter lists them. A DAW saves the
 // choice as its position in this list, so the order is permanent: new destinations go at the end.
-inline const juce::StringArray lfoDestinationNames { "Pitch", "Volume", "Filter Cutoff", "Position" };
-constexpr int pitchDestination = 0, volumeDestination = 1, cutoffDestination = 2, positionDestination = 3;
+inline const juce::StringArray lfoDestinationNames { "Pitch", "Volume", "Filter Cutoff" };
+constexpr int pitchDestination = 0, volumeDestination = 1, cutoffDestination = 2;
 
 // The kinds of filter, in the order the Filter Type parameter lists them. A DAW saves the choice as
 // its position in this list, so the order is permanent: new types go at the end.
@@ -83,8 +72,9 @@ constexpr int lowPassType = 0, highPassType = 1, bandPassType = 2;
 constexpr const char* stateTag = "Parameters";
 constexpr const char* stateVersionId = "stateVersion";
 
-// Bump this when the saved state changes in a way older versions need converting from.
-constexpr int currentStateVersion = 1;
+// Bump this when the saved state changes in a way older versions need converting from, and teach
+// convertOlderState about it. Version 2 took out the wavetables.
+constexpr int currentStateVersion = 2;
 
 // Volume range in decibels. The minimum means silence.
 constexpr float minVolumeDb = -60.0f;
@@ -141,5 +131,15 @@ constexpr double maxSyncedLfoRateHz = 50.0;
 
 // Every parameter the plug-in has, with its range, default and display text.
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+// Converts a project or preset saved by an older version to the current one, in place. One already at
+// the current version is left as it is.
+//
+// Version 1 had wavetables, a Position control for them with an envelope and an LFO destination of its
+// own, and an Imported waveform saved inside the project. They become the nearest settings there are now:
+//   - a wavetable becomes the basic waveform closest to it,
+//   - an LFO sent to Position becomes one with no depth, as there's nothing left for it to move,
+//   - the Position settings and the imported wavetable are dropped.
+void convertOlderState (juce::XmlElement& state);
 
 } // namespace boringsynth

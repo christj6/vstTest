@@ -23,9 +23,7 @@ const char* const laterParameterIds[] { "velocitySensitivity", "pitchBendRange",
                                         "filterAttack", "filterDecay", "filterSustain", "filterRelease", "filterEnvAmount",
                                         "filterVelocity",
                                         "lfoRate", "lfoDepth", "lfoDestination", "lfoShape",
-                                        "modWheelLfoDepth", "lfoRetrigger", "lfoSync", "lfoSyncRate",
-                                        "wavetablePosition",
-                                        "positionAttack", "positionDecay", "positionSustain", "positionRelease", "positionEnvAmount" };
+                                        "modWheelLfoDepth", "lfoRetrigger", "lfoSync", "lfoSyncRate" };
 
 juce::StringArray getParameterIds (juce::AudioProcessor& processor)
 {
@@ -137,51 +135,16 @@ void testWaveformParameter()
 
     // A DAW saves the choice by position, so the list must keep this order forever. New waveforms
     // can only be added to the end.
-    const juce::StringArray expected { "Sine", "Triangle", "Saw", "Square", "Sine to Saw", "Pulse Width",
-                                       "Hard Sync", "FM Sweep", "FM Hollow", "Wavefold", "Formant", "Harmonics", "Imported" };
+    const juce::StringArray expected { "Sine", "Triangle", "Saw", "Square" };
     bool inOrder = true;
 
     for (int i = 0; i < expected.size(); ++i)
         inOrder = inOrder && waveform->getText (waveform->convertTo0to1 ((float) i), 20) == expected[i];
 
-    check (inOrder, "the waveform choices are the four basic waves, then the wavetables, in their permanent order");
+    check (inOrder, "the waveform choices are Sine, Triangle, Saw and Square, in their permanent order");
 
-    // Spelled out on purpose, like 'volume' above.
-    auto* position = findParameter (*processor, "wavetablePosition");
-    check (position != nullptr, "parameter ID 'wavetablePosition' exists");
-
-    if (position == nullptr)
-        return;
-
-    check (getParameter (*processor, "wavetablePosition") == 0.0f
-               && std::abs (position->convertFrom0to1 (1.0f) - 100.0f) < 0.01f
-               && position->getText (position->convertTo0to1 (25.0f), 20) == "25.0",
-           "Wavetable Position runs from 0 to 100 %, defaults to 0 % (the first frame) and displays to a tenth ('25.0')");
-
-    // On a 256-frame table, the first frame, halfway to the second and the second read differently.
-    check (position->getText (0.0f, 20) == "0.0" && position->getText (position->convertTo0to1 (100.0f / 510.0f), 20) == "0.2"
-               && position->getText (position->convertTo0to1 (100.0f / 255.0f), 20) == "0.4",
-           "Position's readout tells neighbouring frames of a 256-frame table apart");
-
-    // Spelled out on purpose, like 'volume' above.
-    auto* amount = findParameter (*processor, "positionEnvAmount");
-    bool allExist = amount != nullptr;
-
-    for (auto* id : { "positionAttack", "positionDecay", "positionSustain", "positionRelease" })
-        allExist = allExist && findParameter (*processor, id) != nullptr;
-
-    check (allExist, "parameter IDs 'positionAttack', 'positionDecay', 'positionSustain', 'positionRelease' and 'positionEnvAmount' exist");
-
-    if (! allExist)
-        return;
-
-    check (std::abs (amount->convertFrom0to1 (0.0f) + 100.0f) < 0.01f && std::abs (amount->convertFrom0to1 (1.0f) - 100.0f) < 0.01f
-               && std::abs (getParameter (*processor, "positionEnvAmount")) < 0.01f
-               && amount->getText (amount->convertTo0to1 (50.0f), 20) == "+50" && amount->getText (amount->convertTo0to1 (-50.0f), 20) == "-50",
-           "Position Env Amount runs from -100 to 100 %, defaults to 0 (no effect) and displays with its sign ('+50')");
-    check (getParameter (*processor, "positionAttack") == 0.0f && std::abs (getParameter (*processor, "positionDecay") - 0.3f) < 1.0e-5f
-               && getParameter (*processor, "positionSustain") == 0.0f && std::abs (getParameter (*processor, "positionRelease") - 0.3f) < 1.0e-5f,
-           "the Position envelope defaults to a pluck: no attack, a 300 ms decay to 0 %, a 300 ms release");
+    auto* choice = dynamic_cast<juce::AudioParameterChoice*> (waveform);
+    check (choice != nullptr && choice->choices.size() == expected.size(), "there are no other waveforms");
 }
 
 void testAmpEnvelopeParameters()
@@ -401,14 +364,14 @@ void testLfoParameters()
     if (destination == nullptr)
         return;
 
-    const juce::StringArray expected { "Pitch", "Volume", "Filter Cutoff", "Position" };
+    const juce::StringArray expected { "Pitch", "Volume", "Filter Cutoff" };
     bool inOrder = true;
 
     for (int i = 0; i < expected.size(); ++i)
         inOrder = inOrder && destination->getText (destination->convertTo0to1 ((float) i), 20) == expected[i];
 
     check (getParameter (*processor, "lfoDestination") == 0.0f, "the LFO destination defaults to the first choice (pitch)");
-    check (inOrder, "the LFO destinations are Pitch, Volume, Filter Cutoff and Position, in that order");
+    check (inOrder, "the LFO destinations are Pitch, Volume and Filter Cutoff, in that order");
 
     // Spelled out on purpose, like the IDs above.
     auto* shape = findParameter (*processor, "lfoShape");
@@ -426,7 +389,7 @@ void testLfoParameters()
     check (getParameter (*processor, "lfoShape") == 0.0f, "the LFO shape defaults to the first choice (sine)");
     check (shapesInOrder, "the LFO shapes are Sine, Triangle, Saw and Square, in that order");
 
-    // Only those: wavetables added to Waveform mustn't become LFO shapes.
+    // Only those: a waveform added to Waveform mustn't become an LFO shape.
     auto* shapeChoice = dynamic_cast<juce::AudioParameterChoice*> (shape);
     check (shapeChoice != nullptr && shapeChoice->choices.size() == expectedShapes.size(), "there are no other LFO shapes");
 
@@ -540,7 +503,7 @@ void testStateRoundTrip()
            "LFO Sync and its rate (1/8T) survive saving and reloading");
 
     const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
-    check (xml != nullptr && xml->getIntAttribute ("stateVersion") == 1, "saved state has version 1");
+    check (xml != nullptr && xml->getIntAttribute ("stateVersion") == 2, "saved state has version 2");
 }
 
 void testEveryParameterRoundTrips()
@@ -607,8 +570,6 @@ void testStateFromOlderVersions()
     setParameter (*original, "lfoRetrigger", 1.0f);
     setParameter (*original, "lfoSync", 1.0f);
     setParameter (*original, "lfoSyncRate", 3.0f);
-    setParameter (*original, "wavetablePosition", 70.0f);
-    setParameter (*original, "positionEnvAmount", -40.0f);
 
     juce::MemoryBlock state;
     original->getStateInformation (state);
@@ -653,10 +614,86 @@ void testStateFromOlderVersions()
     check (getParameter (*loaded, "lfoDestination") == 0.0f, "an older project loads with the LFO on the pitch, its only destination back then");
     check (getParameter (*loaded, "lfoShape") == 0.0f, "an older project loads with the sine LFO, its only shape back then");
     check (getParameter (*loaded, "modWheelLfoDepth") == 0.0f, "an older project loads with the mod wheel ignored, as it was");
-    check (getParameter (*loaded, "wavetablePosition") == 0.0f, "an older project loads with Wavetable Position at its first frame");
-    check (getParameter (*loaded, "positionEnvAmount") == 0.0f, "an older project loads with the Position envelope having no effect");
     check (getParameter (*loaded, "lfoRetrigger") == 0.0f, "an older project loads with the LFO running freely, as it did");
     check (getParameter (*loaded, "lfoSync") == 0.0f, "an older project loads with the LFO's rate in Hz, as it was");
+}
+
+// A project as version 1, the last with wavetables, saved it: on a waveform and an LFO destination by
+// their positions in its menus, with its wavetable settings and an imported table.
+juce::MemoryBlock makeWavetableProject (int waveform, int lfoDestination)
+{
+    auto processor = createProcessor();
+    setParameter (*processor, "volume", -12.0f);
+    setParameter (*processor, "lfoDepth", 35.0f);
+    setParameter (*processor, "modWheelLfoDepth", 60.0f);
+
+    juce::MemoryBlock state;
+    processor->getStateInformation (state);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+    xml->setAttribute ("stateVersion", 1);
+    xml->getChildByAttribute ("id", "waveform")->setAttribute ("value", (double) waveform);
+    xml->getChildByAttribute ("id", "lfoDestination")->setAttribute ("value", (double) lfoDestination);
+
+    for (auto* id : { "wavetablePosition", "positionAttack", "positionDecay", "positionSustain", "positionRelease", "positionEnvAmount" })
+    {
+        auto* parameter = xml->createNewChildElement ("PARAM");
+        parameter->setAttribute ("id", id);
+        parameter->setAttribute ("value", 0.5);
+    }
+
+    auto* table = xml->createNewChildElement ("ImportedWavetable");
+    table->setAttribute ("name", "table.wav");
+    table->setAttribute ("frames", 1);
+    table->setAttribute ("data", "AAAA");
+
+    juce::AudioProcessor::copyXmlToBinary (*xml, state);
+    return state;
+}
+
+void testProjectsWithWavetables()
+{
+    // Every waveform version 1 had, by position: the basic four stay, and each wavetable becomes the
+    // nearest of them. Spelled out on purpose: 0 is Sine, 1 Triangle, 2 Saw and 3 Square.
+    const int expected[] { 0, 1, 2, 3,
+                           2,   // Sine to Saw
+                           3,   // Pulse Width
+                           2,   // Hard Sync
+                           2,   // FM Sweep
+                           3,   // FM Hollow
+                           3,   // Wavefold
+                           2,   // Formant
+                           0,   // Harmonics
+                           0 }; // Imported
+    bool waveformsRight = true, restKept = true;
+
+    for (int waveform = 0; waveform < (int) std::size (expected); ++waveform)
+    {
+        const auto project = makeWavetableProject (waveform, 1);
+        auto loaded = createProcessor();
+        loaded->setStateInformation (project.getData(), (int) project.getSize());
+        waveformsRight = waveformsRight && getParameter (*loaded, "waveform") == (float) expected[waveform];
+        restKept = restKept && std::abs (getParameter (*loaded, "volume") + 12.0f) < 0.01f && getParameter (*loaded, "lfoDestination") == 1.0f
+                && std::abs (getParameter (*loaded, "lfoDepth") - 35.0f) < 0.01f && std::abs (getParameter (*loaded, "modWheelLfoDepth") - 60.0f) < 0.01f;
+    }
+
+    check (waveformsRight, "a project on a wavetable loads on the nearest basic waveform");
+    check (restKept, "and keeps its other settings");
+
+    // The LFO on Position (3) has nothing left to move, so it mustn't start moving something else.
+    const auto project = makeWavetableProject (4, 3);
+    auto loaded = createProcessor();
+    loaded->setStateInformation (project.getData(), (int) project.getSize());
+    check (getParameter (*loaded, "lfoDestination") == 0.0f && getParameter (*loaded, "lfoDepth") == 0.0f
+               && getParameter (*loaded, "modWheelLfoDepth") == 0.0f,
+           "a project with the LFO on Position loads with the LFO having no effect");
+
+    // Saved again, it's a project like any other.
+    juce::MemoryBlock saved;
+    loaded->getStateInformation (saved);
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+    check (xml != nullptr && xml->getIntAttribute ("stateVersion") == 2 && xml->getChildByName ("ImportedWavetable") == nullptr
+               && xml->getChildByAttribute ("id", "wavetablePosition") == nullptr && xml->getChildByAttribute ("id", "positionEnvAmount") == nullptr,
+           "saving it again leaves the wavetable settings out");
 }
 
 void testSwitchesRestoredExactly()
@@ -833,6 +870,7 @@ void runParameterTests()
     testStateRoundTrip();
     testEveryParameterRoundTrips();
     testStateFromOlderVersions();
+    testProjectsWithWavetables();
     testSwitchesRestoredExactly();
     testRestoreDoesntNotifyHostOfTidying();
     testTypedValuesParseStrictly();

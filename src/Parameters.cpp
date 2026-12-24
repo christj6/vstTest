@@ -3,6 +3,7 @@
 #include "Lfo.h"
 #include "Waveforms.h"
 
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
@@ -172,9 +173,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     };
 
     auto percentToText = [] (float value, int) { return juce::String (juce::roundToInt (value)); };
-
-    // A tenth of a percent, so neighbouring frames of even a 256-frame table read differently.
-    auto positionToText = [] (float value, int) { return juce::String (value, 1); };
 
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
@@ -370,47 +368,52 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                                               lfoSyncRateNames,
                                                               defaultLfoSyncRate));
 
-    // Defaults to 0 %, the first frame: Sine to Saw's is a sine. It does nothing to a waveform of one
-    // frame, so older projects sound as they did.
-    layout.add (std::make_unique<FloatParameter> (textToPercent,
-                                                  juce::ParameterID { wavetablePositionId, 1 },
-                                                  "Wavetable Position",
-                                                  juce::NormalisableRange<float> (0.0f, 100.0f),
-                                                  0.0f,
-                                                  juce::AudioParameterFloatAttributes()
-                                                      .withLabel ("%")
-                                                      .withStringFromValueFunction (positionToText)));
-
-    // The Position envelope's shape defaults to the same "pluck" as the filter's: from the amount away
-    // from the knob, back to it over 300 ms. It only matters once the amount is turned up, which
-    // defaults to 0: no effect, the behaviour before this existed.
-    layout.add (makeTimeParameter (positionAttackId, "Position Attack", 0.0f, 0.0f));
-    layout.add (makeTimeParameter (positionDecayId, "Position Decay", minDecaySeconds, 0.3f));
-    layout.add (std::make_unique<FloatParameter> (textToPercent,
-                                                  juce::ParameterID { positionSustainId, 1 },
-                                                  "Position Sustain",
-                                                  juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f),
-                                                  0.0f,
-                                                  juce::AudioParameterFloatAttributes()
-                                                      .withLabel ("%")
-                                                      .withStringFromValueFunction (percentToText)));
-    layout.add (makeTimeParameter (positionReleaseId, "Position Release", minReleaseSeconds, 0.3f));
-
-    // How far Position moves when the envelope is at its peak, as a share of the whole table. Negative
-    // amounts move it down instead.
-    layout.add (std::make_unique<FloatParameter> (textToPercent,
-                                                  juce::ParameterID { positionEnvAmountId, 1 },
-                                                  "Position Env Amount",
-                                                  juce::NormalisableRange<float> (-100.0f, 100.0f),
-                                                  0.0f,
-                                                  juce::AudioParameterFloatAttributes()
-                                                      .withLabel ("%")
-                                                      .withStringFromValueFunction ([] (float percent, int)
-                                                      {
-                                                          return (percent > 0.0f ? "+" : "") + juce::String (juce::roundToInt (percent));
-                                                                 })));
-
     return layout;
+}
+
+void convertOlderState (juce::XmlElement& state)
+{
+    if (state.getIntAttribute (stateVersionId, 1) >= 2)
+        return;
+
+    auto find = [&state] (const char* id) { return state.getChildByAttribute ("id", id); };
+    auto indexIn = [] (const juce::XmlElement& parameter) { return juce::roundToInt (parameter.getDoubleAttribute ("value")); };
+    auto set = [&find] (const char* id, int value)
+    {
+        if (auto* parameter = find (id))
+            parameter->setAttribute ("value", value);
+    };
+
+    // The waveforms that followed Square, in the order they were saved in.
+    constexpr int firstWavetable = 4;
+    constexpr std::array replacements { sawWaveform,    // Sine to Saw
+                                        squareWaveform, // Pulse Width
+                                        sawWaveform,    // Hard Sync
+                                        sawWaveform,    // FM Sweep
+                                        squareWaveform, // FM Hollow: odd harmonics only, like a square
+                                        squareWaveform, // Wavefold: the same
+                                        sawWaveform,    // Formant
+                                        sineWaveform,   // Harmonics: one harmonic at a time
+                                        sineWaveform }; // Imported: could be anything, and was a sine with no file loaded
+
+    if (const auto* waveform = find (waveformId))
+        if (const auto wavetable = indexIn (*waveform) - firstWavetable; juce::isPositiveAndBelow (wavetable, (int) replacements.size()))
+            set (waveformId, replacements[(size_t) wavetable]);
+
+    constexpr int positionDestination = 3;
+
+    if (const auto* destination = find (lfoDestinationId); destination != nullptr && indexIn (*destination) == positionDestination)
+    {
+        set (lfoDestinationId, pitchDestination);
+        set (lfoDepthId, 0);
+        set (modWheelLfoDepthId, 0);
+    }
+
+    for (auto* id : { "wavetablePosition", "positionAttack", "positionDecay", "positionSustain", "positionRelease", "positionEnvAmount" })
+        if (auto* parameter = find (id))
+            state.removeChildElement (parameter, true);
+
+    state.deleteAllChildElementsWithTagName ("ImportedWavetable");
 }
 
 } // namespace boringsynth

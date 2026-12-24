@@ -353,6 +353,31 @@ void testVoiceStolenTwiceKeepsBothFades()
            "a voice stolen twice within 5 ms keeps fading its first stolen note");
 }
 
+void testSeventeenNotesAtOnce()
+{
+    // The seventeenth note started at the same instant steals a voice whose note hasn't produced a sample
+    // yet. That note was never heard, so it shouldn't fade out: the result is exactly sixteen notes.
+    const auto play = [] (int leftOut)
+    {
+        std::vector<TimedMessage> events;
+
+        for (int note = 50; note <= 66; ++note)
+            if (note != leftOut)
+                events.push_back ({ 0, noteOn (note) });
+
+        return render ({ .numSamples = 2048, .events = events, .setUp = quieter });
+    };
+
+    const auto seventeen = play (0);
+    auto closest = 1.0;
+
+    for (int note = 50; note <= 66; ++note)
+        closest = std::min (closest, largestDifference (seventeen, play (note)));
+
+    std::printf ("      17 notes at once: %.2e from the 16 that play\n", closest);
+    check (closest < 1.0e-6, "a note stolen before its first sample is never heard");
+}
+
 // With the LFO sent to `destination` at `depthPercent`, and at `cyclePosition` (0 to 1) of its cycle
 // when a note is stolen: the largest difference, in the first half of the stolen note's fade, between
 // it and the unstolen note faded the same way. Near the top or bottom of its cycle the LFO barely
@@ -465,6 +490,7 @@ void runNoteTests()
     testVoiceStealDoesNotClick();
     testStolenNoteFadesOut();
     testVoiceStolenTwiceKeepsBothFades();
+    testSeventeenNotesAtOnce();
     testStolenNoteKeepsLfoEffect();
     testAllSoundOffFades();
     testStolenNoteKeepsItsFilter();

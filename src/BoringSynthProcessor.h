@@ -4,30 +4,28 @@
 #include "PresetManager.h"
 #include "Synth.h"
 #include "Waveforms.h"
-#include "WavetableImporter.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <cstdint>
 
-// A synth that plays one waveform (sine, triangle, saw, square, one of its wavetables or one you load) at the pitch of each held key,
+// A synth that plays one waveform (sine, triangle, saw or square) at the pitch of each held key,
 // through an optional resonant filter (low-pass, high-pass or band-pass), shaped by an ADSR amp
-// envelope. An LFO moves the pitch (vibrato), the volume (tremolo), the filter cutoff or the wavetable position. Its editor
+// envelope. An LFO moves the pitch (vibrato), the volume (tremolo) or the filter cutoff. Its editor
 // (BoringSynthEditor) lays out a control for every parameter, under a preset menu (PresetManager):
 // factory presets, which are also its programs (with one more for anything else), and your own. The
 // pitch wheel bends notes, the mod wheel can add to the LFO's depth, and the sustain pedal holds
-// notes. The parameters are the output volume, velocity sensitivity, pitch bend range, waveform, wavetable position, its own envelope's attack, decay, sustain, release and amount, the amp envelope's attack, decay,
-// sustain and release, the filter's on/off switch, type, cutoff, resonance, key tracking, velocity
-// amount, and its own envelope's attack, decay, sustain, release and amount, the LFO's rate, depth,
-// destination and shape, how much the mod wheel adds to the LFO's depth, whether each note restarts
-// the LFO, and whether its rate is synced to the host's tempo, as a note length.
+// notes. The parameters are the output volume, velocity sensitivity, pitch bend range, waveform, the
+// amp envelope's attack, decay, sustain and release, the filter's on/off switch, type, cutoff,
+// resonance, key tracking, velocity amount, and its own envelope's attack, decay, sustain, release and
+// amount, the LFO's rate, depth, destination and shape, how much the mod wheel adds to the LFO's depth,
+// whether each note restarts the LFO, and whether its rate is synced to the host's tempo, as a note length.
 
 namespace boringsynth
 {
 
 class SynthVoice;
 
-class BoringSynthProcessor  : public juce::AudioProcessor,
-                              private juce::Timer
+class BoringSynthProcessor  : public juce::AudioProcessor
 {
 public:
     BoringSynthProcessor();
@@ -65,6 +63,8 @@ public:
 
     PresetManager& getPresetManager() noexcept { return presets; }
 
+    const WaveformTables& getWaveformTables() const noexcept { return *waveformTables; }
+
     // Whether the processor is holding a project from a newer version.
     bool hasPreservedNewerProject() const;
 
@@ -76,37 +76,16 @@ public:
     // Goes up after each parameter change is ready for the saved state to read.
     std::uint64_t getParameterRevision() const noexcept { return parameterRevision.value.load (std::memory_order_acquire); }
 
-    const WaveformTables& getWaveformTables() const noexcept { return *waveformTables; }
-
-    // Where in a wavetable's frames the newest note playing has got to, from 0 to 1, or negative with no
-    // note playing. Updated with every block, and safe to read from any thread.
-    float getPlayedPosition() const noexcept { return playedPosition.load(); }
-
-    WavetableImporter& getWavetableImporter() noexcept { return wavetableImporter; }
-
-    // Starts a file import from the message thread and selects Imported when it succeeds.
-    void loadWavetable (const juce::File& file);
-
 private:
     // Declared before the synth, so they outlive the voices that read them. Shared with every other
     // copy of the plug-in, as building them takes a while and they never change.
     juce::SharedResourcePointer<WaveformTables> waveformTables;
-    WavetableImporter wavetableImporter;
-    // Serialises preset and project choices with file import selection outside processBlock.
-    juce::CriticalSection wavetableSelectionLock;
-    WavetableImporter::RequestId importToSelect = 0;
     juce::AudioProcessorValueTreeState parameters { *this, nullptr, stateTag, createParameterLayout() };
-    PresetManager presets { parameters, wavetableImporter, wavetableSelectionLock, PresetManager::getDefaultUserPresetFolder() };
+    PresetManager presets { parameters, PresetManager::getDefaultUserPresetFolder() };
     std::atomic<float>* volumeDb = parameters.getRawParameterValue (volumeId);
     std::atomic<float>* velocitySensitivity = parameters.getRawParameterValue (velocitySensitivityId);
     std::atomic<float>* pitchBendRange = parameters.getRawParameterValue (pitchBendRangeId);
     std::atomic<float>* waveform = parameters.getRawParameterValue (waveformId);
-    std::atomic<float>* wavetablePosition = parameters.getRawParameterValue (wavetablePositionId);
-    std::atomic<float>* positionAttack = parameters.getRawParameterValue (positionAttackId);
-    std::atomic<float>* positionDecay = parameters.getRawParameterValue (positionDecayId);
-    std::atomic<float>* positionSustain = parameters.getRawParameterValue (positionSustainId);
-    std::atomic<float>* positionRelease = parameters.getRawParameterValue (positionReleaseId);
-    std::atomic<float>* positionEnvAmount = parameters.getRawParameterValue (positionEnvAmountId);
     std::atomic<float>* ampAttack = parameters.getRawParameterValue (ampAttackId);
     std::atomic<float>* ampDecay = parameters.getRawParameterValue (ampDecayId);
     std::atomic<float>* ampSustain = parameters.getRawParameterValue (ampSustainId);
@@ -140,11 +119,10 @@ private:
                     .sync = *lfoSync,
                     .syncRate = *lfoSyncRate } };
 
-    // The synth's voices, which it owns, for reading where the newest note has got to without taking
+    // The synth's voices, which it owns, for reading how long their releases have left without taking
     // the synth's lock. Filled when the plug-in loads, and never changed.
     std::vector<SynthVoice*> voices;
 
-    std::atomic<float> playedPosition { -1.0f }; // see getPlayedPosition
     std::atomic<double> remainingReleaseSeconds { 0.0 }; // longest release in progress after the last block
 
     // How big the editor's window is drawn (1 is its normal size), kept here so the window reopens at
@@ -173,9 +151,8 @@ private:
 
     float getVolumeGain() const;
     int getUserPresetProgram() const;
-    juce::ValueTree copyProjectSettings(); // parameters and preset, apart from the table and current window size
-    void publishVoiceState() noexcept;
-    void timerCallback() override;
+    juce::ValueTree copyProjectSettings(); // parameters and preset, apart from the current window size
+    void publishRemainingRelease() noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BoringSynthProcessor)
 };

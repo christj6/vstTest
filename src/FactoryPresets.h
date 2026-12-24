@@ -16,7 +16,8 @@ struct FactoryPreset
 
 // The built-in presets, in the order the preset menu (and the host's program list) shows them. The
 // first is Init: every parameter at its default, the plug-in's first sound. Hosts save a project's
-// program by its position, so new presets go at the end.
+// program by its position, so new presets go at the end. (Four wavetable
+// presets once followed Sub Bass.)
 const std::vector<FactoryPreset>& getFactoryPresets();
 
 } // namespace boringsynth

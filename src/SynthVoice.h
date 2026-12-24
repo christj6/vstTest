@@ -6,7 +6,6 @@
 #include "Parameters.h"
 #include "Synth.h"
 #include "Waveforms.h"
-#include "WavetableImporter.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -31,14 +30,6 @@ struct VoiceParameters
     const std::atomic<float>& velocitySensitivity; // 0 to 100 %, read when each note starts
     const std::atomic<float>& pitchBendRange;      // semitones, read on every block
     const std::atomic<float>& waveform;            // position in waveformNames, read on every block
-    const std::atomic<float>& wavetablePosition;   // 0 to 100 %, read on every block
-
-    // The Position envelope, read on every block.
-    const std::atomic<float>& positionAttack;      // seconds
-    const std::atomic<float>& positionDecay;       // seconds
-    const std::atomic<float>& positionSustain;     // 0 to 100 %
-    const std::atomic<float>& positionRelease;     // seconds
-    const std::atomic<float>& positionEnvAmount;   // -100 to 100 %
 
     // The amp envelope, read on every block.
     const std::atomic<float>& ampAttack;           // seconds
@@ -68,11 +59,9 @@ struct VoiceParameters
 class SynthVoice  : public juce::SynthesiserVoice
 {
 public:
-    // waveformTables holds every built-in waveform the voice can play, importer the Imported one, and
-    // modulation is the synth's LFO. They and the parameter values must outlive the voice; the struct
-    // itself is copied.
-    SynthVoice (const WaveformTables& waveformTables, const WavetableImporter& importer, const Modulation& modulation,
-                const VoiceParameters& voiceParameters);
+    // waveformTables holds every waveform the voice can play, and modulation is the synth's LFO. They and
+    // the parameter values must outlive the voice; the struct itself is copied.
+    SynthVoice (const WaveformTables& waveformTables, const Modulation& modulation, const VoiceParameters& voiceParameters);
 
     bool canPlaySound (juce::SynthesiserSound* sound) override;
     void startNote (int midiNote, float velocity, juce::SynthesiserSound*, int currentPitchWheelPosition) override;
@@ -89,22 +78,15 @@ public:
     // sustain is silent. Stolen notes already fading keep their own pitch and gain.
     bool isSounding() const noexcept;
 
-    // Where in a wavetable's frames the note last read, from 0 to 1, its envelope and the LFO included.
-    float getLastPosition() const noexcept { return lastPosition; }
     double getRemainingReleaseSeconds() const noexcept { return ampEnvelope.getRemainingReleaseSeconds(); }
 
 private:
-    // References to the imported tables an oscillator may be reading, so they aren't freed under it: the
-    // one it's playing, and any it's still fading from. Null for built-in tables.
-    using HeldTables = std::array<ImportedTable::Ptr, Oscillator::maxFadingTables + 1>;
-
     // A note that was cut off while still sounding: most often because the voice was stolen for a
     // new note when all voices were busy. Instead of stopping dead, which clicks, it carries on
     // underneath the voice's new note, at its last pitch and level, and fades to silence.
     struct FadingNote
     {
         Oscillator oscillator;
-        float position;      // where it was reading in its table's frames
         Filter filter;       // in the state it was in, so the note's tone doesn't change as it fades
         bool filterRunning;
         float filterMix;
@@ -113,40 +95,23 @@ private:
         float level;         // its level when it was cut off
         float gain;          // the fade, from 1 down to 0
         float gainStep;
-        HeldTables heldTables; // the voice's, as its oscillator may read them
     };
 
     const WaveformTables& tables;
-    const WavetableImporter& wavetableImporter;
     const Modulation& modulation;
     VoiceParameters parameters;
     Oscillator oscillator;
-    juce::SmoothedValue<float> wavetablePosition; // the knob, 0 to 1
-    float lastPosition = 0.0f; // where the note last read, all included, for a note that's cut off
-
-    // The imported tables the oscillator may be reading. Let go of when the oscillator stops reading them
-    // or the note ends; the importer, holding them too, frees them, never this.
-    HeldTables heldTables;
 
     // Whether the note has produced a sample yet. One cut off before then was never heard, so it needn't
     // fade out.
     bool hasRendered = false;
 
-    // Moves the position up (or down) by positionEnvAmount at its peak. The envelope itself isn't
-    // smoothed, so fast sweeps stay sharp; only the amount knob glides.
-    Envelope positionEnvelope;
-    juce::SmoothedValue<float> positionEnvAmount; // -1 to 1
     double phaseDelta = 0.0;   // per sample, for the note's unbent pitch; 0 when the voice is idle
     float noteLevel = 0.0f;    // fixed per note: the base level scaled by velocity
     float bendPosition = 0.0f; // the pitch wheel, from -1 (fully down) to 1 (fully up)
     int noteNumber = 60;       // the MIDI note playing, for the filter's key tracking
     float noteVelocity = 1.0f; // the note's velocity, 0 to 1, for velocity → filter
 
-    // A table that doesn't start at zero would click at the start of a note, so the note fades in. Counted
-    // in whole samples, so it ends on exactly its last sample; 0 for every other table.
-    int startFadeLength = 1;
-    int startFadeRemaining = 0;
-    float startFadeGain = 1.0f; // where the fade last was, for a note that's cut off
     Envelope ampEnvelope;
 
     // Notes fading out, each in a slot of its own, so a note cut off while an earlier one is still
@@ -189,12 +154,11 @@ private:
     int getCurrentFilterType() const;
     float getFilterCutoffTarget() const;
     double getBendRatio() const;
-    const MultiFrameWaveTable& useCurrentTable (int crossfadeSamples);
+    void useCurrentTable (int crossfadeSamples);
     void endNote();
     void updateEnvelopeSettings();
     Envelope::Settings getAmpEnvelopeSettings() const;
     Envelope::Settings getFilterEnvelopeSettings() const;
-    Envelope::Settings getPositionEnvelopeSettings() const;
 };
 
 } // namespace boringsynth
