@@ -38,8 +38,9 @@ void setEveryParameter (juce::AudioProcessor& processor, ValueFor valueFor)
 
 } // namespace
 
-PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state, const juce::File& folder)
+PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state, juce::CriticalSection& lock, const juce::File& folder)
     : parameters (state),
+      loadingLock (lock),
       userPresetFolder (folder),
       currentName (getFactoryPresets().front().name)
 {
@@ -70,6 +71,7 @@ void PresetManager::loadFactoryPreset (int index)
     if (! juce::isPositiveAndBelow (index, getNumFactoryPresets()))
         return;
 
+    const juce::ScopedLock sl (loadingLock);
     const auto& preset = getFactoryPresets()[(size_t) index];
 
     setEveryParameter (parameters.processor, [&preset] (const juce::RangedAudioParameter& parameter) -> std::optional<float>
@@ -114,6 +116,8 @@ juce::Result PresetManager::loadUserPreset (const juce::String& name)
     if (xml == nullptr)
         return juce::Result::fail ("The preset file contains invalid XML.");
 
+    const juce::ScopedLock sl (loadingLock);
+
     if (const auto result = applyPresetXml (*xml); result.failed())
         return result;
 
@@ -132,6 +136,7 @@ bool PresetManager::saveUserPreset (const juce::String& name)
     if (! userPresetFolder.createDirectory() || xml == nullptr || ! xml->writeTo (file))
         return false;
 
+    const juce::ScopedLock sl (loadingLock);
     auto& processor = parameters.processor;
     const auto previousProgram = processor.getCurrentProgram();
     setCurrentPreset (file.getFileNameWithoutExtension(), -1);

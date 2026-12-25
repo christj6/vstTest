@@ -259,6 +259,8 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     if (xml == nullptr || ! xml->hasTagName (stateTag))
         return;
 
+    const juce::ScopedLock loading (loadingLock);
+
     // A project from a newer version might mean something different by the same settings, so it isn't
     // loaded. Its bytes are kept to save back unless something changes (see getStateInformation), and
     // the window says so.

@@ -117,7 +117,7 @@ Earlier versions also had eight built-in wavetables, a Position control with its
 
 **Saving the project replaces what was dropped.** Keep a copy if you may want the wavetable sound back. Loading a preset leaves its file alone. The `wavetables` version can't open projects or presets saved by this one.
 
-Automation of Waveform or LFO Destination recorded in an earlier version can land on a different choice, because those menus are now shorter.
+Automation of Waveform, LFO Destination or Program (the factory presets, as VST3 hosts list them) recorded in an earlier version can land on a different choice, because those lists are now shorter.
 
 ## How to build the plug-in
 

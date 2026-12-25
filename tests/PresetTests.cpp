@@ -3,6 +3,9 @@
 #include "BoringSynthProcessor.h"
 #include "FactoryPresets.h"
 
+#include <thread>
+#include <utility>
+
 // Preset tests: the factory presets, saving and loading your own, the preset saved with a project,
 // and the factory presets as the host's programs. Presets are saved to a temporary folder, never
 // your Documents.
@@ -265,6 +268,50 @@ void testPresetsWithWavetables()
     check (reopened->getPresetManager().getCurrentPresetName() == "Sync Stab" && reopened->getCurrentProgram() == reopened->getNumPrograms() - 1
                && getParameter (*reopened, "volume") == volume,
            "a project on a factory preset that's gone keeps its settings, and the host sees the user-preset program");
+}
+
+void testProjectAndPresetLoadingTogether()
+{
+    // A host can restore a project on one thread while a preset is loading on another. Whichever finishes
+    // last should win outright, not leave a mix of the two. Here the project arrives once the preset has
+    // set its first parameter, and gets a moment to go ahead if nothing makes it wait.
+    auto source = createSynth();
+    scrambleParameters (*source);
+    juce::MemoryBlock project;
+    source->getStateInformation (project);
+
+    struct ProjectArrival : juce::AudioProcessorListener
+    {
+        std::function<void()> restore;
+        juce::WaitableEvent finished; // outlives the wait, which can give up first
+        std::thread thread;
+
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override
+        {
+            if (restore == nullptr)
+                return;
+
+            thread = std::thread ([this, work = std::exchange (restore, nullptr)]
+            {
+                work();
+                finished.signal();
+            });
+            finished.wait (100);
+        }
+    };
+
+    auto synth = createSynth();
+    ProjectArrival arrival;
+    arrival.restore = [&synth, &project] { synth->setStateInformation (project.getData(), (int) project.getSize()); };
+    synth->addListener (&arrival);
+    synth->getPresetManager().loadFactoryPreset (2);
+    arrival.thread.join();
+    synth->removeListener (&arrival);
+
+    check (sameValues (valuesOf (*synth), valuesOf (*source))
+               && synth->getPresetManager().getCurrentPresetName() == source->getPresetManager().getCurrentPresetName(),
+           "a project restored while a preset is loading isn't mixed with it");
 }
 
 void testBadPresetFilesAreRefused()
@@ -560,6 +607,7 @@ void runPresetTests()
     testUserPresetRoundTrip();
     testOlderPresetFillsInDefaults();
     testPresetsWithWavetables();
+    testProjectAndPresetLoadingTogether();
     testBadPresetFilesAreRefused();
     testPresetNamesAreMadeSafe();
     testUserPresetList();

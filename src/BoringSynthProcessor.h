@@ -81,7 +81,10 @@ private:
     // copy of the plug-in, as building them takes a while and they never change.
     juce::SharedResourcePointer<WaveformTables> waveformTables;
     juce::AudioProcessorValueTreeState parameters { *this, nullptr, stateTag, createParameterLayout() };
-    PresetManager presets { parameters, PresetManager::getDefaultUserPresetFolder() };
+    // Held while a preset or project loads, as a host can load them on different threads: whichever comes
+    // second waits, rather than leaving a mix of the two. processBlock never takes it.
+    juce::CriticalSection loadingLock;
+    PresetManager presets { parameters, loadingLock, PresetManager::getDefaultUserPresetFolder() };
     std::atomic<float>* volumeDb = parameters.getRawParameterValue (volumeId);
     std::atomic<float>* velocitySensitivity = parameters.getRawParameterValue (velocitySensitivityId);
     std::atomic<float>* pitchBendRange = parameters.getRawParameterValue (pitchBendRangeId);

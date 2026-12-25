@@ -17,8 +17,10 @@ namespace boringsynth
 class PresetManager  : public juce::ChangeBroadcaster
 {
 public:
-    // The parameters must outlive this.
-    PresetManager (juce::AudioProcessorValueTreeState& parameters, const juce::File& userPresetFolder);
+    // The parameters and the lock must outlive this. The lock is held while the settings or the current
+    // preset change, so a project loading on another thread isn't mixed with them.
+    PresetManager (juce::AudioProcessorValueTreeState& parameters, juce::CriticalSection& loadingLock,
+                   const juce::File& userPresetFolder);
 
     // Where your presets go: Documents/BoringSynth/Presets. Only created when you first save one.
     static juce::File getDefaultUserPresetFolder();
@@ -56,6 +58,7 @@ public:
 
 private:
     juce::AudioProcessorValueTreeState& parameters;
+    juce::CriticalSection& loadingLock;
     juce::File userPresetFolder;
     juce::String currentName;
     int currentFactoryPreset = 0;
