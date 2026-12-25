@@ -202,28 +202,6 @@ inline double largestDifference (const std::vector<float>& a, const std::vector<
     return largest;
 }
 
-// What a held A4 note on Sine to Saw should be, worked out from the table itself: at each sample, in
-// order, Position is whatever positionAt gives, and its level at full velocity is scaled by gainAt, if given.
-inline std::vector<float> expectedTableNote (int numSamples, const std::function<double (int sample)>& positionAt,
-                                             const std::function<double (int sample)>& gainAt = {})
-{
-    const juce::SharedResourcePointer<boringsynth::WaveformTables> tables;
-    const auto& table = tables->get (boringsynth::sineToSawWaveform);
-    const auto phaseDelta = juce::MathConstants<double>::twoPi * 440.0 / testSampleRate;
-    const auto levels = boringsynth::BandLimitedWaveTable::getLevelBlendFor (phaseDelta);
-    std::vector<float> expected ((size_t) numSamples);
-    double phase = 0.0;
-
-    for (int i = 0; i < numSamples; ++i)
-    {
-        const auto gain = gainAt ? (float) gainAt (i) : 1.0f;
-        expected[(size_t) i] = gain * 0.1f * table.getSample ((float) positionAt (i), levels, phase);
-        phase = std::fmod (phase + phaseDelta, juce::MathConstants<double>::twoPi);
-    }
-
-    return expected;
-}
-
 void runNoteTests();
 void runControlTests();
 void runSoundTests();
@@ -231,7 +209,6 @@ void runLfoTests();
 void runParameterTests();
 void runEditorTests();
 void runPresetTests();
-void runImportTests();
 void runRenderToolTests();
 void runOscillatorTests();
 void runEnvelopeTests();

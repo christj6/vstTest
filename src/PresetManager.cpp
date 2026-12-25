@@ -38,11 +38,9 @@ void setEveryParameter (juce::AudioProcessor& processor, ValueFor valueFor)
 
 } // namespace
 
-PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state, WavetableImporter& importer,
-                              juce::CriticalSection& selectionLock, const juce::File& folder)
+PresetManager::PresetManager (juce::AudioProcessorValueTreeState& state, juce::CriticalSection& lock, const juce::File& folder)
     : parameters (state),
-      wavetableImporter (importer),
-      wavetableSelectionLock (selectionLock),
+      loadingLock (lock),
       userPresetFolder (folder),
       currentName (getFactoryPresets().front().name)
 {
@@ -73,8 +71,7 @@ void PresetManager::loadFactoryPreset (int index)
     if (! juce::isPositiveAndBelow (index, getNumFactoryPresets()))
         return;
 
-    const juce::ScopedLock sl (wavetableSelectionLock);
-    wavetableImporter.cancelImport();
+    const juce::ScopedLock sl (loadingLock);
     const auto& preset = getFactoryPresets()[(size_t) index];
 
     setEveryParameter (parameters.processor, [&preset] (const juce::RangedAudioParameter& parameter) -> std::optional<float>
@@ -119,7 +116,7 @@ juce::Result PresetManager::loadUserPreset (const juce::String& name)
     if (xml == nullptr)
         return juce::Result::fail ("The preset file contains invalid XML.");
 
-    const juce::ScopedLock sl (wavetableSelectionLock);
+    const juce::ScopedLock sl (loadingLock);
 
     if (const auto result = applyPresetXml (*xml); result.failed())
         return result;
@@ -139,7 +136,7 @@ bool PresetManager::saveUserPreset (const juce::String& name)
     if (! userPresetFolder.createDirectory() || xml == nullptr || ! xml->writeTo (file))
         return false;
 
-    const juce::ScopedLock sl (wavetableSelectionLock);
+    const juce::ScopedLock sl (loadingLock);
     auto& processor = parameters.processor;
     const auto previousProgram = processor.getCurrentProgram();
     setCurrentPreset (file.getFileNameWithoutExtension(), -1);
@@ -168,8 +165,11 @@ void PresetManager::writeTo (juce::ValueTree& state) const
 
 void PresetManager::readFrom (const juce::ValueTree& state)
 {
-    // Projects saved before presets existed have neither: they show no preset name.
-    setCurrentPreset (state.getProperty (presetNameId, "").toString(), (int) state.getProperty (factoryPresetId, -1));
+    // Projects saved before presets existed have neither: they show no preset name. One on a factory
+    // preset the plug-in no longer has keeps the name, but isn't on a factory preset any more.
+    const auto factoryIndex = (int) state.getProperty (factoryPresetId, -1);
+    setCurrentPreset (state.getProperty (presetNameId, "").toString(),
+                      juce::isPositiveAndBelow (factoryIndex, getNumFactoryPresets()) ? factoryIndex : -1);
 }
 
 void PresetManager::removeFrom (juce::ValueTree& state)
@@ -182,7 +182,6 @@ std::unique_ptr<juce::XmlElement> PresetManager::createPresetXml() const
 {
     auto state = parameters.copyState();
     state.setProperty (stateVersionId, currentStateVersion, nullptr);
-    wavetableImporter.writeTo (state);
     return state.createXml();
 }
 
@@ -194,21 +193,14 @@ juce::Result PresetManager::applyPresetXml (const juce::XmlElement& xml)
     if (xml.getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
         return juce::Result::fail ("This preset requires a newer version of BoringSynth.");
 
-    wavetableImporter.cancelImport();
-
-    // Its imported wavetable first, if it has one, so it's ready when Waveform turns to it.
-    if (const auto* saved = xml.getChildByName (WavetableImporter::stateChildId))
-    {
-        juce::ValueTree state (stateTag);
-        state.appendChild (juce::ValueTree::fromXml (*saved), nullptr);
-        wavetableImporter.readFrom (state, WavetableImporter::IfNoneSaved::keep);
-    }
+    auto state = xml;
+    convertOlderState (state);
 
     // A parameter the preset doesn't hold (one saved before the parameter existed) goes back to its
     // default, as an older project's would.
-    setEveryParameter (parameters.processor, [&xml] (const juce::RangedAudioParameter& parameter) -> std::optional<float>
+    setEveryParameter (parameters.processor, [&state] (const juce::RangedAudioParameter& parameter) -> std::optional<float>
     {
-        if (const auto* entry = xml.getChildByAttribute ("id", parameter.getParameterID()))
+        if (const auto* entry = state.getChildByAttribute ("id", parameter.getParameterID()))
             return (float) entry->getDoubleAttribute ("value");
 
         return {};

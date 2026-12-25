@@ -3,7 +3,6 @@
 #include "BoringSynthProcessor.h"
 
 #include "Parameters.h"
-#include "Waveforms.h"
 
 #include <array>
 
@@ -25,10 +24,8 @@ const std::vector<GroupLayout>& getLayout()
 {
     static const std::vector<GroupLayout> layout {
         { "Global", 0, { { volumeId, "Volume" }, { velocitySensitivityId, "Velocity" }, { pitchBendRangeId, "Bend Range" } } },
-        { "Oscillator", 0, { { waveformId, "Waveform" }, { wavetablePositionId, "Position" } } },
-        { "Amp Envelope", 0, { { ampAttackId, "Attack" }, { ampDecayId, "Decay" }, { ampSustainId, "Sustain" }, { ampReleaseId, "Release" } } },
-        { "Position Envelope", 1, { { positionAttackId, "Attack" }, { positionDecayId, "Decay" }, { positionSustainId, "Sustain" },
-                                    { positionReleaseId, "Release" }, { positionEnvAmountId, "Amount" } } },
+        { "Oscillator", 0, { { waveformId, "Waveform" } } },
+        { "Amp Envelope", 1, { { ampAttackId, "Attack" }, { ampDecayId, "Decay" }, { ampSustainId, "Sustain" }, { ampReleaseId, "Release" } } },
         { "Filter Envelope", 1, { { filterAttackId, "Attack" }, { filterDecayId, "Decay" }, { filterSustainId, "Sustain" },
                                   { filterReleaseId, "Release" }, { filterEnvAmountId, "Amount" } } },
         { "Filter", 2, { { filterEnabledId, "On" }, { filterTypeId, "Type" }, { filterCutoffId, "Cutoff" },
@@ -47,7 +44,6 @@ constexpr int cellHeight = 100;
 constexpr int labelHeight = 18;
 constexpr int valueBoxHeight = 18;
 constexpr int menuHeight = 24;
-constexpr int displayGap = 4; // between the Waveform menu and the picture under it
 constexpr int groupTitleHeight = 22;
 constexpr int groupPadding = 8;
 constexpr int gap = 10; // between groups, and around the edge
@@ -60,7 +56,6 @@ constexpr int presetBarHeight = 28;
 constexpr int presetLabelWidth = 52;
 constexpr int presetMenuWidth = 260;
 constexpr int saveButtonWidth = 80;
-constexpr int loadWavetableButtonWidth = 130;
 
 // Preset menu item IDs: the factory presets from 1, yours from 1001.
 constexpr int firstFactoryItemId = 1;
@@ -93,15 +88,12 @@ private:
 } // namespace
 
 BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::AudioProcessorValueTreeState& state,
-                                      PresetManager& presetManager, std::atomic<float>& windowScale, const WaveformTables& tables,
-                                      WavetableImporter& importer, const std::atomic<float>& playedPosition)
+                                      PresetManager& presetManager, std::atomic<float>& windowScale)
     : AudioProcessorEditor (processor),
       parameters (state),
       synthProcessor (processor),
       presets (presetManager),
-      scale (windowScale),
-      wavetableDisplay (tables, importer, *state.getRawParameterValue (waveformId), *state.getRawParameterValue (wavetablePositionId), playedPosition),
-      wavetableImporter (importer)
+      scale (windowScale)
 {
     presetLabel.setText ("Preset", juce::dontSendNotification);
     content.addAndMakeVisible (presetLabel);
@@ -120,15 +112,6 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
 
     synthProcessor.getNewerProjectNotice().addChangeListener (this);
 
-    loadWavetableButton.setComponentID ("loadWavetable");
-    loadWavetableButton.onClick = [this] { chooseWavetable(); };
-    content.addAndMakeVisible (loadWavetableButton);
-
-    wavetableStatus.setComponentID ("wavetableStatus");
-    content.addAndMakeVisible (wavetableStatus);
-    wavetableImporter.addChangeListener (this);
-    showWavetableStatus();
-
     for (const auto& layout : getLayout())
     {
         Group group { std::make_unique<juce::GroupComponent> (juce::String(), layout.title), {}, layout.row };
@@ -139,8 +122,6 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
 
         groups.push_back (std::move (group));
     }
-
-    content.addAndMakeVisible (wavetableDisplay);
 
     for (int row = 0; row < numRows; ++row)
         normalWidth = std::max (normalWidth, getRowWidth (row));
@@ -155,12 +136,6 @@ BoringSynthEditor::BoringSynthEditor (BoringSynthProcessor& processor, juce::Aud
     {
         syncAttachment = std::make_unique<juce::ParameterAttachment> (*sync, [this] (float value) { showWhichRateApplies (value >= 0.5f); });
         syncAttachment->sendInitialUpdate();
-    }
-
-    if (auto* waveform = parameters.getParameter (waveformId))
-    {
-        waveformAttachment = std::make_unique<juce::ParameterAttachment> (*waveform, [this] (float value) { showPositionControls (juce::roundToInt (value)); });
-        waveformAttachment->sendInitialUpdate();
     }
 
     // Read before setting the limits, which resize the still-empty window to the smallest size.
@@ -179,7 +154,6 @@ BoringSynthEditor::~BoringSynthEditor()
 {
     stopTimer();
 
-    wavetableImporter.removeChangeListener (this);
     synthProcessor.getNewerProjectNotice().removeChangeListener (this);
     presets.removeChangeListener (this);
 }
@@ -316,65 +290,15 @@ void BoringSynthEditor::savePreset (const juce::String& name)
                                                 {}, this);
 }
 
-void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster* source)
+void BoringSynthEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    if (source == &presets || source == &synthProcessor.getNewerProjectNotice() || isTimerRunning())
-        showCurrentPreset();
-
-    showWavetableStatus();
-    showPositionControls (juce::roundToInt (parameters.getRawParameterValue (waveformId)->load()));
+    showCurrentPreset();
 }
 
 void BoringSynthEditor::timerCallback()
 {
     if (synthProcessor.getParameterRevision() != displayedParameterRevision)
         showCurrentPreset();
-}
-
-//==============================================================================
-// Loading a wavetable.
-
-void BoringSynthEditor::chooseWavetable()
-{
-    wavetableChooser = std::make_unique<juce::FileChooser> ("Load a wavetable", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
-    wavetableChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                   [this] (const juce::FileChooser& chooser)
-                                   {
-                                       if (chooser.getResult() != juce::File())
-                                           loadWavetable (chooser.getResult());
-                                   });
-}
-
-void BoringSynthEditor::loadWavetable (const juce::File& file)
-{
-    synthProcessor.loadWavetable (file);
-    showWavetableStatus();
-}
-
-void BoringSynthEditor::showWavetableStatus()
-{
-    const auto status = wavetableImporter.getStatus();
-    auto text = status.error.isNotEmpty() ? status.error : status.fileName;
-
-    if (status.loadingFileName.isNotEmpty())
-        text = "Loading " + status.loadingFileName + "...";
-
-    wavetableStatus.setText (text, juce::dontSendNotification);
-}
-
-void BoringSynthEditor::showPositionControls (int waveform)
-{
-    auto canMove = waveform >= firstWavetable;
-
-    if (waveform == importedWaveform)
-    {
-        const auto table = wavetableImporter.getLatest();
-        canMove = table != nullptr && table->getCycles().size() > 1;
-    }
-
-    for (auto* id : { wavetablePositionId, positionAttackId, positionDecayId, positionSustainId, positionReleaseId, positionEnvAmountId })
-        if (auto* control = findControl (id))
-            control->setEnabled (canMove);
 }
 
 BoringSynthEditor::Control& BoringSynthEditor::addControl (const char* parameterId, const char* labelText)
@@ -472,10 +396,6 @@ void BoringSynthEditor::layOut()
     place (presetMenu, presetBar.removeFromLeft (presetMenuWidth));
     presetBar.removeFromLeft (gap);
     place (saveButton, presetBar.removeFromLeft (saveButtonWidth));
-    presetBar.removeFromLeft (gap);
-    place (loadWavetableButton, presetBar.removeFromLeft (loadWavetableButtonWidth));
-    presetBar.removeFromLeft (gap);
-    place (wavetableStatus, presetBar);
 
     // Rows narrower than the widest share out the spare width among their cells, so every row ends at
     // the same place. Each control keeps its own width, centred in its cell.
@@ -507,13 +427,7 @@ void BoringSynthEditor::layOut()
             {
                 place (control->label, area.removeFromTop (labelHeight));
 
-                // The Waveform menu has the picture of the waveform under it, in the rest of its cell.
-                if (control->component->getComponentID() == waveformId)
-                {
-                    place (*control->component, area.removeFromTop (menuHeight));
-                    place (wavetableDisplay, area.withTrimmedTop (displayGap));
-                }
-                else if (control->comboBoxAttachment != nullptr)
+                if (control->comboBoxAttachment != nullptr)
                     place (*control->component, area.withSizeKeepingCentre (area.getWidth(), menuHeight));
                 else
                     place (*control->component, area);

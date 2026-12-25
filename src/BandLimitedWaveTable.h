@@ -47,6 +47,17 @@ public:
     // The most harmonics a level keeps: 1023 at level 0, then 512, 256 and so on down to 1.
     static int getHarmonicLimit (int level) noexcept;
 
+    // The waveform's value at a phase from 0 up to 2 pi, blending two neighbouring levels.
+    float getSample (LevelBlend blend, double phase) const noexcept
+    {
+        const auto sample = getLevel (blend.level).getSample (phase);
+
+        if (blend.darkerAmount <= 0.0f)
+            return sample;
+
+        return sample + blend.darkerAmount * (getLevel (blend.level + 1).getSample (phase) - sample);
+    }
+
     const WaveTable& getLevel (int level) const noexcept { return levels[(size_t) level]; }
 
 private:

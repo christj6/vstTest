@@ -20,8 +20,6 @@ set(BORINGSYNTH_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FactoryPresets.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Filter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Lfo.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/MultiFrameWaveTable.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/MultiFrameWaveTable.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Oscillator.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters.h
@@ -33,12 +31,6 @@ set(BORINGSYNTH_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SynthVoice.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/WaveTable.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/WaveTable.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WavetableDisplay.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WavetableDisplay.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WavetableImporter.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WavetableImporter.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WavetableLibrary.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/WavetableLibrary.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Waveforms.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Waveforms.h)
 set(BORINGSYNTH_COMPILE_DEFINITIONS

@@ -10,7 +10,6 @@ namespace
 {
 
 constexpr int numVoices = 16;
-constexpr int importChecksPerSecond = 10;
 
 // How long a volume change takes to glide to its new value. Jumping instantly makes fast knob
 // moves crackle ("zipper noise").
@@ -68,12 +67,6 @@ BoringSynthProcessor::BoringSynthProcessor()
     const VoiceParameters voiceParameters { .velocitySensitivity = *velocitySensitivity,
                                             .pitchBendRange = *pitchBendRange,
                                             .waveform = *waveform,
-                                            .wavetablePosition = *wavetablePosition,
-                                            .positionAttack = *positionAttack,
-                                            .positionDecay = *positionDecay,
-                                            .positionSustain = *positionSustain,
-                                            .positionRelease = *positionRelease,
-                                            .positionEnvAmount = *positionEnvAmount,
                                             .ampAttack = *ampAttack,
                                             .ampDecay = *ampDecay,
                                             .ampSustain = *ampSustain,
@@ -94,7 +87,7 @@ BoringSynthProcessor::BoringSynthProcessor()
 
     for (int i = 0; i < numVoices; ++i)
     {
-        voices.push_back (new SynthVoice (*waveformTables, wavetableImporter, synth.getModulation(), voiceParameters));
+        voices.push_back (new SynthVoice (*waveformTables, synth.getModulation(), voiceParameters));
         synth.addVoice (voices.back());
     }
 
@@ -111,42 +104,12 @@ BoringSynthProcessor::BoringSynthProcessor()
 BoringSynthProcessor::~BoringSynthProcessor()
 {
     removeListener (&parameterRevision);
-
-    const juce::ScopedLock sl (wavetableSelectionLock);
-    stopTimer();
-}
-
-void BoringSynthProcessor::loadWavetable (const juce::File& file)
-{
-    const juce::ScopedLock sl (wavetableSelectionLock);
-    importToSelect = wavetableImporter.import (file);
-    startTimerHz (importChecksPerSecond);
-}
-
-void BoringSynthProcessor::timerCallback()
-{
-    const juce::ScopedTryLock sl (wavetableSelectionLock);
-
-    if (! sl.isLocked() || wavetableImporter.isBusy())
-        return;
-
-    stopTimer();
-
-    if (wavetableImporter.didImportSucceed (importToSelect))
-    {
-        if (auto* parameter = parameters.getParameter (waveformId))
-        {
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost (parameter->convertTo0to1 ((float) importedWaveform));
-            parameter->endChangeGesture();
-        }
-    }
 }
 
 void BoringSynthProcessor::prepareToPlay (double sampleRate, int)
 {
     synth.setCurrentPlaybackSampleRate (sampleRate);
-    publishVoiceState();
+    publishRemainingRelease();
 
     // Start at the current volume rather than gliding to it, so a project's saved volume
     // doesn't fade in when playback starts.
@@ -158,12 +121,12 @@ void BoringSynthProcessor::reset()
 {
     const juce::ScopedLock sl (getCallbackLock());
     synth.resetVoices();
-    publishVoiceState();
+    publishRemainingRelease();
 }
 
 juce::AudioProcessorEditor* BoringSynthProcessor::createEditor()
 {
-    return new BoringSynthEditor (*this, parameters, presets, editorScale, *waveformTables, wavetableImporter, playedPosition);
+    return new BoringSynthEditor (*this, parameters, presets, editorScale);
 }
 
 bool BoringSynthProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -177,31 +140,21 @@ void BoringSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
     synth.setTransport (readTransport (getPlayHead()), buffer.getNumSamples());
-    wavetableImporter.prepareForBlock();
     synth.renderNextBlock (buffer, midi, 0, buffer.getNumSamples());
-    publishVoiceState();
+    publishRemainingRelease();
     volumeGain.setTargetValue (getVolumeGain());
     volumeGain.applyGain (buffer, buffer.getNumSamples());
     protectOutput (buffer);
 }
 
-void BoringSynthProcessor::publishVoiceState() noexcept
+void BoringSynthProcessor::publishRemainingRelease() noexcept
 {
-    const SynthVoice* newest = nullptr;
     double longestRelease = 0.0;
 
     for (const auto* voice : voices)
-    {
-        if (! voice->isVoiceActive())
-            continue;
+        if (voice->isVoiceActive())
+            longestRelease = std::max (longestRelease, voice->getRemainingReleaseSeconds());
 
-        if (newest == nullptr || newest->wasStartedBefore (*voice))
-            newest = voice;
-
-        longestRelease = std::max (longestRelease, voice->getRemainingReleaseSeconds());
-    }
-
-    playedPosition.store (newest != nullptr ? newest->getLastPosition() : -1.0f);
     remainingReleaseSeconds.store (longestRelease);
 }
 
@@ -274,22 +227,12 @@ bool BoringSynthProcessor::isKeepingNewerProject()
     if (! original.isValid())
         return false;
 
-    // Compare the settings first so turning a knob doesn't serialise a large wavetable on each tick.
-    auto settings = copyProjectSettings();
-    auto originalSettings = original.createCopy();
-    originalSettings.removeChild (originalSettings.getChildWithName (WavetableImporter::stateChildId), nullptr);
-
-    if (! settings.isEquivalentTo (originalSettings))
-        return false;
-
-    wavetableImporter.writeTo (settings);
-    return settings.isEquivalentTo (original);
+    return copyProjectSettings().isEquivalentTo (original);
 }
 
 void BoringSynthProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = copyProjectSettings();
-    wavetableImporter.writeTo (state);
 
     {
         const juce::ScopedLock sl (projectStateLock);
@@ -316,9 +259,7 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     if (xml == nullptr || ! xml->hasTagName (stateTag))
         return;
 
-    // Cancel an older import before it can change the table or Waveform after the snapshot below.
-    const juce::ScopedLock selection (wavetableSelectionLock);
-    wavetableImporter.cancelImport();
+    const juce::ScopedLock loading (loadingLock);
 
     // A project from a newer version might mean something different by the same settings, so it isn't
     // loaded. Its bytes are kept to save back unless something changes (see getStateInformation), and
@@ -326,8 +267,6 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
     if (xml->getIntAttribute (stateVersionId, currentStateVersion) > currentStateVersion)
     {
         auto state = copyProjectSettings();
-        wavetableImporter.writeTo (state);
-
         {
             const juce::ScopedLock sl (projectStateLock);
             newerProjectState.replaceAll (data, (size_t) sizeInBytes);
@@ -344,12 +283,9 @@ void BoringSynthProcessor::setStateInformation (const void* data, int sizeInByte
         stateWhenNewerProjectArrived = {};
     }
 
+    convertOlderState (*xml);
     auto state = juce::ValueTree::fromXml (*xml);
 
-    // Its imported wavetable first, so it's ready when Waveform turns to it. It isn't a parameter, so it
-    // isn't left among them.
-    wavetableImporter.readFrom (state, WavetableImporter::IfNoneSaved::clear);
-    state.removeChild (state.getChildWithName (WavetableImporter::stateChildId), nullptr);
     presets.readFrom (state);
 
     // Projects saved before the window could be resized open it at its normal size. An open window

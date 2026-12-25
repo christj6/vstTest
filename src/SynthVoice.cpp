@@ -18,15 +18,10 @@ constexpr float level = 0.1f;
 // this smooths them out while still feeling immediate.
 constexpr double bendSmoothingSeconds = 0.01;
 
+static_assert (squareWaveform < Oscillator::maxFadingTables, "a crossfade needs room for every waveform");
+
 // How long a change of waveform during a note takes to fade from the old waveform to the new one.
 constexpr double waveformCrossfadeSeconds = 0.01;
-
-// How long Position takes to follow its knob, so moving it doesn't make a crackling "zipper" noise.
-constexpr double positionSmoothingSeconds = 0.02;
-
-// How long a note on a table that doesn't start at zero takes to fade in: the same as the shortest
-// release, which is short enough to sound instant and long enough not to click.
-constexpr double startFadeSeconds = 0.005;
 
 // How long a note that's cut off (for instance, when its voice is stolen) takes to fade out. The
 // same as the shortest release, which is short enough to sound instant and long enough not to click.
@@ -77,10 +72,9 @@ float movedCutoff (float cutoffHz, float octaves) noexcept
 
 } // namespace
 
-SynthVoice::SynthVoice (const WaveformTables& waveformTables, const WavetableImporter& importer, const Modulation& synthModulation,
+SynthVoice::SynthVoice (const WaveformTables& waveformTables, const Modulation& synthModulation,
                         const VoiceParameters& voiceParameters)
     : tables (waveformTables),
-      wavetableImporter (importer),
       modulation (synthModulation),
       parameters (voiceParameters),
       oscillator (waveformTables.get (sineWaveform))
@@ -105,21 +99,7 @@ void SynthVoice::startNote (int midiNote, float velocity, juce::SynthesiserSound
 
     oscillator.reset();
     hasRendered = false;
-    const auto& table = useCurrentTable (0);
-    startFadeLength = juce::jmax (1, juce::roundToInt (startFadeSeconds * sampleRate));
-    startFadeRemaining = table.startsAtZero() ? 0 : startFadeLength;
-    startFadeGain = 1.0f;
-
-    // A note starts at the current position, not gliding to it.
-    wavetablePosition.reset (sampleRate, positionSmoothingSeconds);
-    wavetablePosition.setCurrentAndTargetValue (parameters.wavetablePosition.load() / 100.0f);
-
-    // Every note gets its own Position envelope, starting from the beginning.
-    positionEnvelope.setSampleRate (sampleRate);
-    positionEnvelope.setSettings (getPositionEnvelopeSettings());
-    positionEnvelope.noteOn();
-    positionEnvAmount.reset (sampleRate, positionSmoothingSeconds);
-    positionEnvAmount.setCurrentAndTargetValue (parameters.positionEnvAmount.load() / 100.0f);
+    useCurrentTable (0);
 
     phaseDelta = juce::MathConstants<double>::twoPi * juce::MidiMessage::getMidiNoteInHertz (midiNote) / sampleRate;
     noteLevel = level * velocityToGain (velocity, parameters.velocitySensitivity.load() / 100.0f);
@@ -172,7 +152,6 @@ void SynthVoice::stopNote (float, bool allowTailOff)
         updateEnvelopeSettings();
         ampEnvelope.noteOff();
         filterEnvelope.noteOff();
-        positionEnvelope.noteOff();
         return;
     }
 
@@ -191,7 +170,6 @@ void SynthVoice::stopNote (float, bool allowTailOff)
                 slot = &candidate;
 
         *slot = FadingNote { oscillator,
-                                  lastPosition,
                                   filter,
                                   filterRunning,
                                   filterMix.getCurrentValue(),
@@ -199,10 +177,9 @@ void SynthVoice::stopNote (float, bool allowTailOff)
                                     filterTypeAmounts[1].getCurrentValue(),
                                     filterTypeAmounts[2].getCurrentValue() },
                                   phaseDelta * frequencyRatio.getCurrentValue() * lfoPitchRatio,
-                                  noteLevel * ampEnvelope.getLevel() * lfoGain * startFadeGain,
+                                  noteLevel * ampEnvelope.getLevel() * lfoGain,
                                   1.0f,
-                                  (float) (1.0 / (cutOffFadeSeconds * getSampleRate())),
-                                  heldTables };
+                                  (float) (1.0 / (cutOffFadeSeconds * getSampleRate())) };
     }
 
     endNote();
@@ -227,8 +204,6 @@ void SynthVoice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSam
 
     // A change of waveform during the note fades in rather than switching abruptly.
     useCurrentTable (juce::roundToInt (waveformCrossfadeSeconds * getSampleRate()));
-    wavetablePosition.setTargetValue (parameters.wavetablePosition.load() / 100.0f);
-    positionEnvAmount.setTargetValue (parameters.positionEnvAmount.load() / 100.0f);
 
     // Envelope and filter knob moves apply to the note already playing, though a release already under
     // way keeps the time it started with (see Envelope).
@@ -244,22 +219,8 @@ void SynthVoice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSam
         const auto filterEnvelopeLevel = filterEnvelope.getNextSample();
         lfoPitchRatio = modulation.getPitchRatio (i);
         lfoGain = modulation.getGain (i);
-        lastPosition = std::clamp (wavetablePosition.getNextValue() + positionEnvAmount.getNextValue() * positionEnvelope.getNextSample()
-                                       + modulation.getPositionOffset (i),
-                                   0.0f, 1.0f);
-        const auto oscillatorSample = oscillator.getNextSample (phaseDelta * frequencyRatio.getNextValue() * lfoPitchRatio, lastPosition);
-
-        if (startFadeRemaining > 0)
-        {
-            startFadeGain = (float) (startFadeLength - startFadeRemaining) / (float) startFadeLength;
-            --startFadeRemaining;
-        }
-        else
-        {
-            startFadeGain = 1.0f;
-        }
-
-        const auto filtered = applyFilter (startFadeGain * oscillatorSample, filterEnvelopeLevel, i);
+        const auto oscillatorSample = oscillator.getNextSample (phaseDelta * frequencyRatio.getNextValue() * lfoPitchRatio);
+        const auto filtered = applyFilter (oscillatorSample, filterEnvelopeLevel, i);
         const auto sample = envelopeLevel * noteLevel * lfoGain * filtered;
 
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
@@ -280,7 +241,7 @@ void SynthVoice::renderFadingNote (std::optional<FadingNote>& slot, juce::AudioB
 
     for (int i = startSample; i < startSample + numSamples; ++i)
     {
-        auto input = note.oscillator.getNextSample (note.phaseDelta, note.position);
+        auto input = note.oscillator.getNextSample (note.phaseDelta);
 
         if (note.filterRunning)
         {
@@ -425,40 +386,23 @@ double SynthVoice::getBendRatio() const
 }
 
 // Points the oscillator at the current waveform's table, fading from what it was playing over this many
-// samples (or at once, for 0), and holds a reference to each imported table for as long as it may be read.
-const MultiFrameWaveTable& SynthVoice::useCurrentTable (int crossfadeSamples)
+// samples (or at once, for 0).
+void SynthVoice::useCurrentTable (int crossfadeSamples)
 {
-    const auto waveform = juce::roundToInt (parameters.waveform.load());
-    const auto& imported = wavetableImporter.getAudioTable();
-    const auto useImported = waveform == importedWaveform && imported != nullptr && imported->getTable() != nullptr;
-    const auto& table = useImported ? *imported->getTable() : tables.get (waveform);
-    oscillator.setTable (table, crossfadeSamples);
-
-    // Each table the oscillator reads is in a slot of its own, so there's always room for the new one.
-    for (auto& held : heldTables)
-        if (held != nullptr && ! oscillator.isReading (*held->getTable()))
-            held = nullptr;
-
-    if (useImported && std::find (heldTables.begin(), heldTables.end(), imported) == heldTables.end())
-        if (auto free = std::find (heldTables.begin(), heldTables.end(), nullptr); free != heldTables.end())
-            *free = imported;
-
-    return table;
+    oscillator.setTable (tables.get (juce::roundToInt (parameters.waveform.load())), crossfadeSamples);
 }
 
-// The note's over: the voice is free, and lets go of the tables it held.
+// The note's over: the voice is free.
 void SynthVoice::endNote()
 {
     clearCurrentNote();
     phaseDelta = 0.0;
-    heldTables.fill (nullptr);
 }
 
 void SynthVoice::updateEnvelopeSettings()
 {
     ampEnvelope.setSettings (getAmpEnvelopeSettings());
     filterEnvelope.setSettings (getFilterEnvelopeSettings());
-    positionEnvelope.setSettings (getPositionEnvelopeSettings());
 }
 
 Envelope::Settings SynthVoice::getAmpEnvelopeSettings() const
@@ -467,14 +411,6 @@ Envelope::Settings SynthVoice::getAmpEnvelopeSettings() const
              parameters.ampDecay.load(),
              parameters.ampSustain.load() / 100.0f,
              parameters.ampRelease.load() };
-}
-
-Envelope::Settings SynthVoice::getPositionEnvelopeSettings() const
-{
-    return { parameters.positionAttack.load(),
-             parameters.positionDecay.load(),
-             parameters.positionSustain.load() / 100.0f,
-             parameters.positionRelease.load() };
 }
 
 Envelope::Settings SynthVoice::getFilterEnvelopeSettings() const
